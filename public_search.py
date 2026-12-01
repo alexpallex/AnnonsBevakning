@@ -1,7 +1,7 @@
 import json
 import re
 import sys
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import scrapy
 from scrapy.crawler import CrawlerProcess
@@ -18,6 +18,18 @@ NO_RESULTS = re.compile(
     r"\b(?:inga (?:annonser|sökresultat|träffar)|0 annonser|no (?:results|listings|items) found)\b", re.I
 )
 GENERIC_LABELS = {"gå till annonsen", "visa annons", "open listing", "read more"}
+FACEBOOK_SEARCH_PATH = re.compile(r"/marketplace/(?:[A-Za-z0-9._-]+/)?search/?")
+REDIRECT_CODES = (301, 302, 303, 307, 308)
+
+
+def is_search_page(source, url):
+    base, _ = SEARCH_PAGES[source]
+    canonical = urlsplit(base)
+    if url.scheme != "https" or url.netloc != canonical.netloc:
+        return False
+    if source == "Facebook Marketplace":
+        return FACEBOOK_SEARCH_PATH.fullmatch(url.path) is not None
+    return url.path.rstrip("/") == canonical.path.rstrip("/")
 
 
 def listing_label(anchor):
@@ -80,14 +92,26 @@ class PublicSearch(scrapy.Spider):
                     callback=self.parse_page, errback=self.failed,
                     cb_kwargs={"source": source, "term": term},
                     headers={"Accept": "text/html", "Accept-Language": "sv-SE,sv;q=0.9"},
+                    meta={"handle_httpstatus_list": REDIRECT_CODES, "public_redirects": 0},
                 )
 
     def parse_page(self, response, source, term):
-        base, _ = SEARCH_PAGES[source]
-        expected = urlsplit(base)
-        actual = urlsplit(response.url)
-        if expected.hostname != actual.hostname or expected.path.rstrip("/") != actual.path.rstrip("/"):
-            error = "Sajten omdirigerade den publika sökningen."
+        if response.status in REDIRECT_CODES:
+            location = response.headers.get("Location", b"").decode("latin-1")
+            redirect = urlsplit(response.urljoin(location))
+            redirects = response.meta["public_redirects"]
+            if location and redirects < 2 and is_search_page(source, redirect):
+                _, parameter = SEARCH_PAGES[source]
+                target = urlunsplit((redirect.scheme, redirect.netloc, redirect.path,
+                                     urlencode({parameter: term}), ""))
+                if target != response.request.url:
+                    return response.request.replace(url=target, meta={**response.meta, "public_redirects": redirects + 1})
+            if redirect.path.startswith(("/login", "/checkpoint", "/auth/login")):
+                error = "Sajten kräver inloggning för den här sökningen."
+            else:
+                error = "Sajten omdirigerade bort från den publika sökningen."
+        elif not is_search_page(source, urlsplit(response.url)):
+            error = "Sajten svarade från en annan sida än den publika sökningen."
         elif not isinstance(response, scrapy.http.HtmlResponse):
             error = "Sajten skickade inget läsbart sökresultat."
         else:
