@@ -93,7 +93,12 @@ a{color:var(--accent);text-underline-offset:.2em}
 <script>
 const feed = 'SweClockers Marknad';
 const mailSources = ['Blocket', 'Facebook Marketplace'];
-const sources = ['Blocket', 'Tradera', 'Facebook Marketplace', feed];
+const siteSearches = {
+  'Blocket': ['https://www.blocket.se/recommerce/forsale/search', 'q'],
+  'Tradera': ['https://www.tradera.com/search', 'q'],
+  'Facebook Marketplace': ['https://www.facebook.com/marketplace/search/', 'query']
+};
+const sources = [...Object.keys(siteSearches), feed];
 const token = document.querySelector('meta[name=watch-token]').content;
 const element = id => document.getElementById(id);
 const choice = element('list-choice');
@@ -271,6 +276,44 @@ function submittedTerms(value) {
   return [...unique.values()];
 }
 
+function externalQuery(variant) {
+  const tokens = (variant.match(/[\p{L}\p{N}]+/gu) || []).map(raw => {
+    let marked = raw.replace(/[xX]{2,}|(?<=\d)[xX](?![A-Za-z])|X(?=\d)|(?<=[\p{L}\p{N}])X(?=[\p{L}\p{N}])/gu, '?');
+    if (raw === 'X' || /\p{Ll}/u.test(raw)) marked = marked.replaceAll('X', '?');
+    return marked;
+  });
+  if (tokens.every(token => !token.includes('?'))) return variant;
+  const anchors = tokens.filter(token => !token.includes('?'));
+  if (anchors.length) return anchors.join(' ');
+  const fragments = tokens.flatMap(token => token.split('?')).filter(chunk => chunk.length >= 2);
+  return fragments.sort((left, right) => right.length - left.length)[0] || '';
+}
+
+function showSiteSearch(target, source, word) {
+  const definition = siteSearches[source];
+  if (!definition) return;
+  const [base, parameter] = definition;
+  const queries = new Map();
+  for (const variant of word.split('|').map(value => value.trim()).filter(Boolean)) {
+    const query = externalQuery(variant);
+    if (query && !queries.has(query.toLowerCase())) queries.set(query.toLowerCase(), {query, variant});
+  }
+  if (!queries.size) {
+    target.append('Lägg till ett sökord med fler kända tecken.');
+    return;
+  }
+  for (const {query, variant} of queries.values()) {
+    const url = new URL(base);
+    url.searchParams.set(parameter, query);
+    const caption = query !== variant ? 'Bred sökning: ' + query
+      : queries.size > 1 ? 'Sök efter ' + query : 'Kontrollera annonser';
+    const link = external(caption, url);
+    link.setAttribute('aria-label', source + ' – sök efter ' + query + ' i ny flik');
+    if (target.childNodes.length) target.append(' · ');
+    target.append(link);
+  }
+}
+
 async function search(words, preview = false) {
   if (!words.length) return;
   const listId = choice.value;
@@ -293,10 +336,12 @@ async function search(words, preview = false) {
       const text = node('p', '');
       const canSearch = directSources.includes(source);
       text.setAttribute('role', 'status');
-      text.append(node('strong', source + ' · '), node('span', canSearch ? 'Söker …' : 'Källa ej ansluten'));
+      const message = node('span', canSearch ? 'Söker …' : '');
+      text.append(node('strong', source + ' · '), message);
+      if (!canSearch) showSiteSearch(message, source, word);
       line.append(text);
       row.append(line);
-      if (canSearch) statuses.set(source, {line, message:text.querySelector('span')});
+      if (canSearch) statuses.set(source, {line, message});
     }
     cards.set(word, {row, statuses});
   }
