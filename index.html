@@ -7,76 +7,178 @@
 <title>AnnonsBevakning</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#17233a;font:1rem/1.5 system-ui,sans-serif}
-main{width:min(43rem,calc(100% - 2rem));margin:clamp(2rem,10vh,6rem) auto}
+main{width:min(43rem,calc(100% - 2rem));margin:clamp(2rem,8vh,5rem) auto}
 h1{font-size:clamp(2rem,7vw,3rem);line-height:1.04;letter-spacing:-.05em;margin:0 0 .65rem}
-p{margin:.5rem 0;color:#526174}.panel{margin-top:1.5rem;border:1px solid #d5dfec;background:#fff;border-radius:1rem;padding:clamp(1rem,4vw,1.6rem)}
-label{display:block;font-weight:650}input[type=search]{display:block;width:100%;margin:.35rem 0 1rem;padding:.7rem;border:1px solid #8e9eb6;border-radius:.45rem;color:inherit;font:inherit}
-.actions{display:flex;flex-wrap:wrap;gap:.55rem}button{font:650 .96rem/1.35 system-ui,sans-serif;border:1px solid #aebdd4;border-radius:.45rem;padding:.65rem .82rem;background:#fff;color:#194688;cursor:pointer}
+h2{font-size:1.22rem;margin:0}p{margin:.5rem 0;color:#526174}.panel{margin-top:1.25rem;border:1px solid #d5dfec;background:#fff;border-radius:1rem;padding:clamp(1rem,4vw,1.6rem)}
+label,legend{font-weight:650}textarea{display:block;width:100%;margin:.35rem 0 .45rem;padding:.7rem;border:1px solid #8e9eb6;border-radius:.45rem;color:inherit;font:inherit;resize:vertical;min-height:3rem}
+fieldset{border:0;margin:1.05rem 0 0;padding:0}legend{padding:0;margin-bottom:.3rem}
+.choices,.actions,.source-links{display:flex;flex-wrap:wrap;gap:.45rem .8rem;align-items:center}
+.choices label{display:flex;align-items:center;gap:.35rem;font-weight:500;cursor:pointer}
+input[type=checkbox]{accent-color:#194688;width:1.1rem;height:1.1rem;margin:0}
+button{font:650 .96rem/1.35 system-ui,sans-serif;border:1px solid #aebdd4;border-radius:.45rem;padding:.65rem .82rem;background:#fff;color:#194688;cursor:pointer}
 button:hover{background:#e8f0fd}button.primary{background:#194688;border-color:#194688;color:#fff}button.primary:hover{background:#123568}
+button:disabled,button:disabled:hover{opacity:.55;cursor:default}
 :focus-visible{outline:3px solid #3476cf;outline-offset:3px}a{color:#194688;text-underline-offset:.18em}
-details{margin-top:1.4rem}summary{cursor:pointer;font-weight:650}li{margin:.35rem 0}
-#feedback:empty{display:none}.secondary-form{margin-top:1rem}
+small{display:block;color:#526174;font-size:.88rem}.actions{margin-top:1rem}.site-row{display:flex;justify-content:space-between;align-items:baseline;gap:.7rem}
+.remove{padding:.15rem .4rem;border:0;text-decoration:underline;font-size:.88rem;white-space:nowrap}
+#list{list-style:none;padding:0;margin:.65rem 0 0}
+#list li{border-top:1px solid #d5dfec;padding:.55rem 0;overflow-wrap:anywhere}
+.source-links{font-size:.92rem;margin-top:.18rem}
+details{margin-top:1.35rem}summary{cursor:pointer;font-weight:650}
+#feedback:empty,#list:empty{display:none}
 </style>
 </head>
 <body>
 <main>
 <h1>AnnonsBevakning</h1>
-<p>Skriv in märket eller modellen en gång. Öppna sökningen på Blocket, Tradera eller Facebook Marketplace.</p>
-<div class="panel">
-<form id="search" method="get" action="https://www.blocket.se/recommerce/forsale/search" target="_blank" rel="noopener noreferrer">
-<label for="item">Vad letar du efter?</label>
-<input id="item" type="search" name="q" required maxlength="160" placeholder="Till exempel Arctis Nova 7" enterkeyhint="search">
-<div class="actions">
-<button type="submit" class="primary">Sök på Blocket</button>
-<button type="submit" formaction="https://www.tradera.com/search">Sök på Tradera</button>
-<button type="button" id="facebook" hidden>Facebook Marketplace</button>
+<p>Bygg en lista med prylar och välj vilka sajter du vill söka på.</p>
+<section class="panel" aria-labelledby="input-title">
+<label id="input-title" for="terms">Vad letar du efter?</label>
+<textarea id="terms" rows="1" autocomplete="off" aria-describedby="hint"></textarea>
+<small id="hint">Sökordet syns direkt i listan. Tryck Enter för att lägga till nästa, eller klistra in en lista med ett sökord per rad.</small>
+<fieldset>
+<legend>Sök här</legend>
+<div class="choices">
+<label><input name="source" type="checkbox" value="blocket" checked>Blocket</label>
+<label><input name="source" type="checkbox" value="tradera" checked>Tradera</label>
+<label><input name="source" type="checkbox" value="facebook" checked>Facebook Marketplace</label>
 </div>
-</form>
-<form id="marketplace" class="secondary-form" method="get" action="https://www.facebook.com/marketplace/search/" target="_blank" rel="noopener noreferrer">
-<label for="market-item">Sökord för Facebook Marketplace</label>
-<input id="market-item" type="search" name="query" required maxlength="160" placeholder="Till exempel Arctis Nova 7">
-<button type="submit">Sök på Facebook Marketplace</button>
-</form>
+</fieldset>
+</section>
+<section class="panel" aria-labelledby="list-title">
+<h2 id="list-title">Dina sökningar</h2>
+<p id="summary">Listan är tom.</p>
+<ul id="list"></ul>
+<div class="actions"><button type="button" class="primary" id="open" disabled>Öppna valda sökningar</button></div>
 <p id="feedback" aria-live="polite"></p>
-</div>
+</section>
 <details>
 <summary>Spara sökning och få notiser</summary>
-<p>Välj område och eventuellt maxpris på sajten där du söker.</p>
-<ul>
-<li><strong>Blocket</strong> · Välj <em>Bevaka</em> och slå på push.</li>
-<li><strong>Tradera</strong> · Tryck på <em>Spara sökning</em>.</li>
-<li><strong>Facebook Marketplace</strong> · Välj <em>Meddela mig</em> om alternativet visas. Facebook kan be dig logga in.</li>
-</ul>
+<p>Välj område och eventuellt maxpris på sajten där du söker. Använd <strong>Bevaka</strong> på Blocket, <strong>Spara sökning</strong> på Tradera eller <strong>Meddela mig</strong> på Facebook Marketplace om alternativet visas.</p>
 </details>
+<noscript><p>Aktivera JavaScript för att använda listan. Du kan också söka direkt på <a href="https://www.blocket.se/recommerce/forsale/search">Blocket</a>, <a href="https://www.tradera.com/search">Tradera</a> eller <a href="https://www.facebook.com/marketplace/">Facebook Marketplace</a>.</p></noscript>
 </main>
 <script>
-const input = document.querySelector('#item');
-const facebook = document.querySelector('#facebook');
-const marketplace = document.querySelector('#marketplace');
-const marketItem = document.querySelector('#market-item');
+const sites = {
+  blocket: ['Blocket', 'https://www.blocket.se/recommerce/forsale/search?q='],
+  tradera: ['Tradera', 'https://www.tradera.com/search?q='],
+  facebook: ['Facebook Marketplace', 'https://www.facebook.com/marketplace/search/?query=']
+};
+const storageKey = 'annonsbevakning.searches.v1';
+const input = document.querySelector('#terms');
+const boxes = [...document.querySelectorAll('input[name=source]')];
+const list = document.querySelector('#list');
+const summary = document.querySelector('#summary');
 const feedback = document.querySelector('#feedback');
+const openButton = document.querySelector('#open');
+let saved = [];
+try {
+  const data = JSON.parse(localStorage.getItem(storageKey) || '{}');
+  if (Array.isArray(data.terms)) saved = data.terms.filter(term => typeof term === 'string');
+  if (typeof data.draft === 'string') input.value = data.draft;
+  if (Array.isArray(data.sources)) for (const box of boxes) box.checked = data.sources.includes(box.value);
+} catch {}
 
-facebook.addEventListener('click', () => {
-  const item = input.value.trim();
-  if (!item) {
-    input.focus();
-    feedback.textContent = 'Skriv vad du letar efter först.';
-    return;
-  }
-  marketItem.value = item;
-  marketplace.requestSubmit();
-});
-facebook.hidden = false;
-marketplace.hidden = true;
+function sourceKeys() {
+  return boxes.filter(box => box.checked).map(box => box.value);
+}
 
-document.querySelector('#search').addEventListener('submit', event => {
-  input.value = input.value.trim();
-  if (!input.value) {
+function key(term) {
+  return term.normalize('NFKC').toLocaleLowerCase('sv-SE');
+}
+
+function draftTerms() {
+  return input.value.split(/\r?\n/).map(term => term.trim().replace(/\s+/g,' ')).filter(Boolean);
+}
+
+function terms() {
+  const all = [...saved, ...draftTerms()];
+  return [...new Map(all.map(term => [key(term),term])).values()];
+}
+
+function remember() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({terms:saved, draft:input.value, sources:sourceKeys()}));
+  } catch {}
+}
+
+function urlFor(source, term) {
+  return sites[source][1] + encodeURIComponent(term);
+}
+
+function render() {
+  const current = terms();
+  const sources = sourceKeys();
+  list.replaceChildren(...current.map(term => {
+    const row = document.createElement('li');
+    const header = document.createElement('div');
+    header.className = 'site-row';
+    const name = document.createElement('strong');
+    name.textContent = term;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'remove';
+    remove.textContent = 'Ta bort';
+    remove.setAttribute('aria-label','Ta bort ' + term);
+    remove.addEventListener('click', () => {
+      saved = saved.filter(value => key(value) !== key(term));
+      input.value = draftTerms().filter(value => key(value) !== key(term)).join('\n');
+      feedback.textContent = '';
+      render();
+      input.focus();
+    });
+    header.append(name,remove);
+    const links = document.createElement('div');
+    links.className = 'source-links';
+    for (const source of sources) {
+      const anchor = document.createElement('a');
+      anchor.textContent = sites[source][0];
+      anchor.href = urlFor(source,term);
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      links.append(anchor);
+    }
+    row.append(header,links);
+    return row;
+  }));
+  const count = current.length * sources.length;
+  summary.textContent = !current.length ? 'Listan är tom.' : !sources.length
+    ? 'Kryssa i minst en sajt under Sök här.'
+    : count === 1 ? '1 sökning klar att öppna.' : count + ' sökningar klara att öppna.';
+  openButton.disabled = !count;
+  remember();
+}
+
+function addDraft() {
+  saved = terms();
+  input.value = '';
+  render();
+}
+
+input.addEventListener('input', () => { feedback.textContent = ''; render(); });
+input.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
-    input.reportValidity();
+    addDraft();
   }
 });
-input.addEventListener('input', () => { feedback.textContent = ''; });
+for (const box of boxes) box.addEventListener('change', () => { feedback.textContent = ''; render(); });
+openButton.addEventListener('click', () => {
+  const urls = terms().flatMap(term => sourceKeys().map(source => urlFor(source,term)));
+  let opened = 0;
+  for (const url of urls) {
+    const tab = window.open('about:blank','_blank');
+    if (!tab) break;
+    tab.opener = null;
+    tab.location.replace(url);
+    opened++;
+  }
+  addDraft();
+  feedback.textContent = opened === urls.length ? 'Valda sökningar öppnades i nya flikar.'
+    : 'Webbläsaren öppnade ' + opened + ' av ' + urls.length +
+      ' flikar. Tillåt popupfönster för den här sidan eller öppna återstående länkar i listan.';
+});
+render();
 </script>
 </body>
 </html>
