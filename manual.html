@@ -47,7 +47,8 @@ a{color:var(--accent);text-underline-offset:.2em}
 <p id="feedback" role="status">Öppnar din söklista …</p>
 <form id="search" hidden>
   <label for="terms">Sökord, ett per rad</label>
-  <textarea id="terms" rows="5" spellcheck="false"></textarea>
+  <textarea id="terms" rows="5" spellcheck="false" aria-describedby="terms-help"></textarea>
+  <small id="terms-help">Det du skriver finns kvar efter F5 i den här webbläsaren. Spara listan för att använda den på andra enheter.</small>
   <fieldset>
     <legend>Sajter</legend>
     <div class="choices" id="choices"></div>
@@ -86,6 +87,8 @@ const sources = [...Object.keys(siteSearches), feed];
 const token = document.querySelector('meta[name=watch-token]').content;
 const form = document.querySelector('#search');
 const terms = document.querySelector('#terms');
+const termsHelp = document.querySelector('#terms-help');
+const draftKey = 'annonsbevakning:sokord-utkast';
 const feedback = document.querySelector('#feedback');
 const linksPanel = document.querySelector('#links-panel');
 const feedPanel = document.querySelector('#feed-panel');
@@ -142,6 +145,18 @@ function setFeedback(message, error = false) {
   feedback.classList.toggle('error', error);
 }
 
+function termsStorageUnavailable() {
+  termsHelp.textContent = 'Webbläsaren blockerar lokal lagring. Klicka på Spara listan innan du laddar om.';
+}
+
+terms.addEventListener('input', () => {
+  try {
+    localStorage.setItem(draftKey, terms.value);
+  } catch {
+    termsStorageUnavailable();
+  }
+});
+
 function showResults(result) {
   const linkedSources = sources.filter(source => result.sources.includes(source) && source !== feed);
   const rows = result.rules.split('\n').filter(Boolean).map(term => {
@@ -192,6 +207,11 @@ form.addEventListener('submit', async event => {
   setFeedback(search ? 'Tar fram sökningarna …' : 'Sparar listan …');
   try {
     const result = await request(search ? 'manual-search' : 'manual-save', payload);
+    try {
+      if (localStorage.getItem(draftKey) === payload.rules) localStorage.removeItem(draftKey);
+    } catch {
+      termsStorageUnavailable();
+    }
     terms.value = result.rules;
     if (search && result.rules) {
       showResults(result);
@@ -213,6 +233,11 @@ async function initialize() {
     if (key) await request('unlock', {key});
     const state = await request('state');
     terms.value = state.rules;
+    try {
+      terms.value = localStorage.getItem(draftKey) ?? state.rules;
+    } catch {
+      termsStorageUnavailable();
+    }
     for (const [source, input] of choices) input.checked = (state.manual?.sources ?? sources).includes(source);
     for (const [source, input] of templates) input.value = state.manual?.templates?.[source] || '';
     form.hidden = false;
