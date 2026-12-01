@@ -1,0 +1,23 @@
+name: AnnonsBevakning background checks
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions: {}
+jobs:
+  wake:
+    if: ${{ vars.ANNONSBEVAKNING_TILL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      WATCH_UNTIL: ${{ vars.ANNONSBEVAKNING_TILL }}
+    steps:
+      - name: Wake the web service
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$WATCH_UNTIL" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
+          if (( $(date -u +%s) >= $(date -ud "$WATCH_UNTIL" +%s) )); then
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 150 'https://annonsbevakning.onrender.com/healthz'
