@@ -44,6 +44,11 @@ INTERVAL = 15 * 60
 DURATION = 28 * 24 * 60 * 60
 SWE = "SweClockers Marknad"
 SOURCES = ("Tradera", "Blocket", "Facebook Marketplace", SWE)
+MANUAL_SEARCH_URLS = {
+    "Tradera": ("www.tradera.com", r"/search/?"),
+    "Blocket": ("www.blocket.se", r"/recommerce/forsale/search/?"),
+    "Facebook Marketplace": ("www.facebook.com", r"/marketplace/(?:[A-Za-z0-9._-]+/)?search/?"),
+}
 CONNECTION_FIELDS = {
     "tradera": ("app_id", "app_key"),
     "imap": ("host", "port", "user", "password", "blocket_folder", "facebook_folder"),
@@ -566,6 +571,50 @@ class Watcher:
         self.busy = False
         self.rules_revision = 0
 
+    def save_manual(self, payload):
+        rules = {}
+        for line in payload.get("rules", "").splitlines():
+            term = line.strip()
+            if words(term):
+                rules.setdefault(term.casefold(), term)
+        sources = [source for source in SOURCES if source in payload.get("sources", [])]
+        templates = {}
+        for source, value in payload.get("templates", {}).items():
+            host, path = MANUAL_SEARCH_URLS[source]
+            value = value.strip()
+            if not value:
+                continue
+            url = urlsplit(value)
+            if url.scheme != "https" or url.netloc != host or not re.fullmatch(path, url.path):
+                raise ValueError(f"Klistra in en HTTPS-länk till sökresultaten på {source}.")
+            templates[source] = url._replace(fragment="").geturl()
+        manual = {"sources": sources, "templates": templates}
+        with self.lock:
+            draft = {**self.state, "rules": "\n".join(rules.values()), "manual": manual,
+                     "active": False, "paused": True, "next": 0}
+            write_state(draft)
+            self.state = draft
+            self.rules_revision += 1
+            self.wake.set()
+        return {**manual, "rules": draft["rules"]}
+
+    def manual_search(self, payload):
+        result = self.save_manual(payload)
+        result.update(hits=[], feedError="", searchedAt=int(time.time()))
+        if SWE not in result["sources"] or not result["rules"]:
+            return result
+        try:
+            items, _ = sweclockers_items()
+            rules = rules_from(result["rules"])
+            for hit in items:
+                term, field = match_listing(hit, rules)
+                if term:
+                    hit.pop("description", None)
+                    result["hits"].append({**hit, "match": term, "matchField": field})
+        except Exception as error:
+            result["feedError"] = describe_error(error)
+        return result
+
     def snapshot(self):
         with self.lock:
             state = {key: deepcopy(value) for key, value in self.state.items()
@@ -866,7 +915,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():
             return
         if self.path == "/":
-            page = (ROOT / "index.html").read_bytes().replace(b"__CSRF__", TOKEN.encode())
+            filename = "manual.html" if PUBLIC_ORIGIN else "index.html"
+            page = (ROOT / filename).read_bytes().replace(b"__CSRF__", TOKEN.encode())
             self.send(page, content_type="text/html; charset=utf-8")
         elif self.path == "/api/state":
             if not self.authorized():
@@ -921,6 +971,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send({"unlocked": True}, cookie=f"__Host-bevakning={SESSION}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={DURATION}")
             elif not self.authorized():
                 self.send({"error": "Öppna först inbjudningslänken."}, 401)
+            elif action == "manual-save" and PUBLIC_ORIGIN:
+                self.send(self.server.watcher.save_manual(payload))
+            elif action == "manual-search" and PUBLIC_ORIGIN:
+                self.send(self.server.watcher.manual_search(payload))
             elif action == "demo" and not PUBLIC_ORIGIN:
                 self.send({"history": demo(payload)})
             elif action == "connections" and not PUBLIC_ORIGIN:
@@ -945,7 +999,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(self.server.watcher.snapshot())
             else:
                 self.send({"error": "Okänd åtgärd."}, 404)
-        except (ValueError, TypeError, AttributeError) as error:
+        except (ValueError, TypeError, AttributeError, KeyError) as error:
             message = str(error) if type(error) is ValueError else "Kontrollera formulär och inställningar."
             self.send({"error": message}, 400)
         except Exception as error:
