@@ -39,6 +39,14 @@ a{color:var(--accent);text-underline-offset:.2em}
 .term-list{list-style:none;padding:0;margin:.65rem 0 1rem}
 .term-list li{display:flex;align-items:center;justify-content:space-between;gap:.45rem 1rem;flex-wrap:wrap;border-top:1px solid var(--line);padding:.5rem 0;overflow-wrap:anywhere}
 .term-list button{font-size:.875rem;padding:.3rem .6rem}
+.quick-results{list-style:none;padding:0;margin:.8rem 0 0}
+.quick-results > li{padding:.75rem 0;border-top:1px solid var(--line)}
+.source-result p{margin:.35rem 0}
+.draft-result{color:var(--muted);font-size:.875rem}
+@media(min-width:860px){
+  main{max-width:1160px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:0 1.25rem}
+  h1,#feedback{grid-column:1 / -1}
+}
 #term-form,#new-list{margin-top:1rem}
 #configuration{margin-top:1rem}
 .error{color:#ffb5a7}
@@ -83,17 +91,16 @@ a{color:var(--accent);text-underline-offset:.2em}
   </details>
 </section>
 <section id="results" aria-labelledby="results-heading" hidden>
-  <h2 id="results-heading">Sökresultat</h2>
-  <p id="results-status" role="status"></p>
-  <div id="direct-results"></div>
-  <div id="links"></div>
+  <h2 id="results-heading">Snabbsökningar</h2>
+  <ul id="preview-result" class="quick-results"></ul>
+  <ul id="quick-results" class="quick-results"></ul>
 </section>
 </main>
 <script>
 const siteSearches = {
-  'Blocket': ['https://www.blocket.se/recommerce/forsale/search', 'q'],
-  'Tradera': ['https://www.tradera.com/search', 'q'],
-  'Facebook Marketplace': ['https://www.facebook.com/marketplace/search/', 'query']
+  'Blocket': ['https://www.blocket.se/recommerce/forsale/search', 'q', /^\/recommerce\/forsale\/search\/?$/],
+  'Tradera': ['https://www.tradera.com/search', 'q', /^\/search\/?$/],
+  'Facebook Marketplace': ['https://www.facebook.com/marketplace/search/', 'query', /^\/marketplace\/(?:[A-Za-z0-9._-]+\/)?search\/?$/]
 };
 const feed = 'SweClockers Marknad';
 const sources = [...Object.keys(siteSearches), feed];
@@ -110,7 +117,9 @@ const selectedKey = 'annonsbevakning:vald-lista';
 let lists = [];
 let editing = null;
 let saving = false;
-let searchGeneration = 0;
+const resultsByList = new Map();
+let previewTimer;
+let directSources = [];
 
 function node(tag, caption) {
   const item = document.createElement(tag);
@@ -200,6 +209,7 @@ function renderLists(id) {
     edit.setAttribute('aria-label', 'Ändra ' + word);
     edit.onclick = () => {
       if (saving) return;
+      clearPreview();
       editing = word;
       term.value = word;
       add.textContent = 'Spara ändring';
@@ -211,7 +221,13 @@ function renderLists(id) {
     remove.type = 'button';
     remove.setAttribute('aria-label', 'Ta bort ' + word);
     remove.onclick = async () => {
-      if (await updateList({action:'remove', original:word}) && editing === word) resetEditor();
+      if (await updateList({action:'remove', original:word})) {
+        removeResult(word);
+        if (editing === word) {
+          clearPreview();
+          resetEditor();
+        }
+      }
     };
     buttons.append(edit, remove);
     row.append(node('span', word), buttons);
@@ -248,74 +264,126 @@ async function updateList(change) {
   }
 }
 
-function renderLinks(words, options) {
-  const linkSources = options.sources.filter(source => source !== feed);
-  element('links').replaceChildren();
-  if (!linkSources.length) return;
-  element('links').append(node('p', 'Öppna en sökning för att se sajtens aktuella annonser.'));
-  for (const word of words) {
-    const row = node('div', '');
-    row.className = 'row';
-    const links = node('div', '');
-    links.className = 'links';
-    for (const source of linkSources) {
-      const [base, parameter] = siteSearches[source];
-      for (const variant of word.split('|').map(value => value.trim()).filter(Boolean)) {
-        const url = new URL(options.templates[source] || base);
-        url.searchParams.set(parameter, variant);
-        const anchor = external(source, url);
-        anchor.setAttribute('aria-label', source + ' – ' + variant);
-        if (word.includes('|')) anchor.textContent += ' – ' + variant;
-        links.append(anchor);
-      }
-    }
-    row.append(node('h3', word), links);
-    element('links').append(row);
-  }
+function refreshResults() {
+  const saved = resultsByList.get(choice.value);
+  element('quick-results').replaceChildren(...(saved?.values() || []));
+  resultPanel.hidden = !saved?.size && !element('preview-result').childElementCount;
 }
 
-async function search(words, options) {
-  const generation = ++searchGeneration;
-  resultPanel.hidden = false;
-  element('results-heading').textContent = words.length === 1 ? 'Sökresultat för ' + words[0] : 'Sökresultat';
-  element('direct-results').replaceChildren();
-  const status = element('results-status');
-  status.textContent = options.sources.length ? 'Hämtar träffar från anslutna källor …' : 'Välj minst en sajt under Sajter och filter.';
-  renderLinks(words, options);
-  if (!options.sources.length) return;
+function clearPreview() {
+  clearTimeout(previewTimer);
+  element('preview-result').replaceChildren();
+  refreshResults();
+}
+
+function removeResult(word) {
+  resultsByList.get(choice.value)?.delete(word.toLowerCase());
+  refreshResults();
+}
+
+function submittedTerms(value) {
+  const unique = new Map();
+  for (const line of value.split('\n')) {
+    const word = line.trim();
+    if (/[\p{L}\p{N}]/u.test(word) && !unique.has(word.toLowerCase())) unique.set(word.toLowerCase(), word);
+  }
+  return [...unique.values()];
+}
+
+function searchLink(source, word, template) {
+  const [base, parameter, path] = siteSearches[source];
+  let url = new URL(base);
+  if (template?.trim()) {
+    try {
+      const candidate = new URL(template);
+      if (candidate.origin === url.origin && path.test(candidate.pathname) && !candidate.username && !candidate.password) {
+        url = candidate;
+        url.hash = '';
+      }
+    } catch {}
+  }
+  url.searchParams.set(parameter, word);
+  return url;
+}
+
+async function search(words, options, preview = false) {
+  if (!words.length || !options.sources.length) return;
+  const listId = choice.value;
+  const saved = resultsByList.get(listId) || new Map();
+  const cards = new Map();
+  for (const word of words) {
+    const row = node('li', '');
+    row.append(node('h3', word));
+    if (preview) {
+      const label = node('span', 'Förhandsvisning');
+      label.className = 'draft-result';
+      row.append(label);
+    } else {
+      saved.set(word.toLowerCase(), row);
+    }
+    const statuses = new Map();
+    for (const source of options.sources) {
+      const line = node('div', '');
+      line.className = 'source-result';
+      const text = node('p', '');
+      const canSearch = directSources.includes(source) && !(source === 'Tradera' && options.templates[source]);
+      text.setAttribute('role', 'status');
+      text.append(node('strong', source + ' · '), node('span', canSearch ? 'Söker …' : 'Träffar visas på sajten'));
+      if (source !== feed) {
+        for (const variant of word.split('|').map(value => value.trim()).filter(Boolean)) {
+          const link = external(word.includes('|') ? variant : 'Öppna sökning', searchLink(source, variant, options.templates[source]));
+          link.setAttribute('aria-label', source + ' – ' + variant);
+          text.append(' · ', link);
+        }
+      }
+      line.append(text);
+      row.append(line);
+      if (canSearch) statuses.set(source, {line, message:text.querySelector('span')});
+    }
+    cards.set(word, {row, statuses});
+  }
+  if (preview) {
+    element('preview-result').replaceChildren(...Array.from(cards.values(), card => card.row));
+  } else {
+    resultsByList.set(listId, saved);
+  }
+  refreshResults();
+  if (![...cards.values()].some(card => card.statuses.size)) return;
   try {
-    const responses = await request('quick-search', {...options, terms:words.join('\n')});
-    if (generation !== searchGeneration) return;
-    status.textContent = '';
-    for (const [source, result] of Object.entries(responses)) {
-      element('direct-results').append(node('h3', source));
-      if (result.error || !result.hits.length) {
-        const message = result.error ? 'Kunde inte hämta träffar. ' + result.error
-          : source === feed ? 'Inga träffar i det senaste annonsflödet.' : 'Inga träffar i sökningen.';
-        element('direct-results').append(node('p', message));
-        continue;
+    const responses = await request('quick-search', {...options, terms:words.join('\n'), perTerm:true});
+    for (const [word, card] of cards) {
+      for (const [source, view] of card.statuses) {
+        const result = responses[source];
+        if (!result || result.error) {
+          view.message.textContent = result?.error || 'Kunde inte kontrollera källan.';
+          continue;
+        }
+        const hits = Object.hasOwn(result.byTerm, word) ? result.byTerm[word] : [];
+        view.message.textContent = hits.length
+          ? hits.length + (hits.length === 1 ? ' möjlig träff' : ' möjliga träffar')
+          : source === feed ? 'Ingen träff i senaste annonsflödet' : 'Ingen träff i sökningen';
+        if (!hits.length) continue;
+        const items = node('ul', '');
+        items.className = 'results-list';
+        for (const hit of hits) {
+          const item = node('li', '');
+          item.append(external(hit.title, hit.url));
+          items.append(item);
+        }
+        view.line.append(items);
       }
-      const items = node('ul', '');
-      items.className = 'results-list';
-      for (const hit of result.hits) {
-        const item = node('li', '');
-        item.append(external(hit.title, hit.url));
-        items.append(item);
-      }
-      element('direct-results').append(items);
     }
   } catch (error) {
-    if (generation === searchGeneration) status.textContent = error.message;
+    for (const card of cards.values()) {
+      for (const view of card.statuses.values()) view.message.textContent = error.message;
+    }
   }
 }
-
-function clearResults() {
-  searchGeneration += 1;
-  resultPanel.hidden = true;
-}
-
-term.addEventListener('input', () => {
+term.addEventListener('input', event => {
   if (!editing) writeBrowserValue(termDraftKey(choice.value), term.value);
+  clearPreview();
+  if (event.isComposing || term.value.trim().length < 3) return;
+  previewTimer = setTimeout(() => search(submittedTerms(term.value), searchOptions(), true), 700);
 });
 term.addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -326,9 +394,12 @@ term.addEventListener('keydown', event => {
 choice.addEventListener('change', () => {
   renderLists(choice.value);
   resetEditor();
-  clearResults();
+  clearPreview();
 });
-element('cancel').onclick = resetEditor;
+element('cancel').onclick = () => {
+  clearPreview();
+  resetEditor();
+};
 
 element('create-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -337,20 +408,42 @@ element('create-form').addEventListener('submit', async event => {
     input.value = '';
     element('new-list').open = false;
     resetEditor();
-    clearResults();
+    clearPreview();
     term.focus();
   }
 });
 
 element('term-form').addEventListener('submit', async event => {
   event.preventDefault();
-  const words = term.value.split('\n').map(word => word.trim()).filter(Boolean);
+  if (saving) return;
+  const submitted = term.value;
+  const original = editing;
+  const words = submittedTerms(submitted);
   const options = searchOptions();
-  const result = await updateList({action:editing ? 'edit' : 'add', term:term.value, original:editing, options});
-  if (!result) return;
-  if (!editing) writeBrowserValue(termDraftKey(result.id), '');
-  resetEditor();
-  term.focus();
+  clearPreview();
+  if (!original) {
+    term.value = '';
+    term.focus();
+  }
+  const result = await updateList({action:original ? 'edit' : 'add', term:submitted, original, options});
+  if (!result) {
+    if (!original) {
+      term.value = [submitted, term.value].filter(Boolean).join('\n');
+      writeBrowserValue(termDraftKey(choice.value), term.value);
+    }
+    return;
+  }
+  if (original) {
+    removeResult(original);
+    resetEditor();
+    term.focus();
+  } else {
+    writeBrowserValue(termDraftKey(result.id), term.value);
+  }
+  if (!options.sources.length) {
+    feedback('Sökordet är sparat. Välj minst en sajt under Sajter och filter.');
+    return;
+  }
   await search(words, options);
 });
 
@@ -358,6 +451,10 @@ element('search-all').onclick = async () => {
   const options = searchOptions();
   const result = await updateList({action:'options', options});
   if (!result) return;
+  if (!options.sources.length) {
+    feedback('Välj minst en sajt under Sajter och filter.');
+    return;
+  }
   const list = result.lists.find(item => item.id === result.id);
   if (list.terms.length) await search(list.terms, options);
 };
@@ -369,6 +466,7 @@ element('import').onclick = async () => {
   if (result) {
     writeBrowserValue(legacyKey, '');
     element('import').hidden = true;
+    await search(submittedTerms(previous), searchOptions());
   }
 };
 
@@ -377,6 +475,7 @@ async function initialize() {
     const key = location.hash.slice(1);
     if (key) await request('unlock', {key});
     const state = await request('state');
+    directSources = state.available.filter(source => source === feed || source === 'Tradera');
     lists = state.manualLists || [{
       id:'default', name:'Min lista', terms:state.rules.split('\n').map(line => line.trim()).filter(Boolean)
     }];

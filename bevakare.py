@@ -673,7 +673,11 @@ class Watcher:
         return {"lists": lists, "id": list_id}
 
     def quick_search(self, payload):
-        rules = rules_from("\n".join(manual_terms(payload.get("terms", ""))))
+        terms = manual_terms(payload.get("terms", ""))
+        rules_by_term = {term: rules_from(term) for term in terms}
+        rules = [line for grouped in rules_by_term.values() for line in grouped]
+        per_term = payload.get("perTerm") is True
+        groups = rules_by_term if per_term else {"": rules}
         options = manual_options(payload)
         settings = read_settings()
         direct = {SWE: sweclockers_items}
@@ -685,13 +689,17 @@ class Watcher:
                 continue
             try:
                 items, detail = fetch_items()
-                hits = []
-                for hit in items:
-                    term, field = match_listing(hit, rules)
-                    if term:
-                        hit.pop("description", None)
-                        hits.append({**hit, "match": term, "matchField": field})
-                results[source] = {"hits": hits, "detail": detail, "error": ""}
+                by_term = {}
+                for query, query_rules in groups.items():
+                    hits = []
+                    for item in items:
+                        match, field = match_listing(item, query_rules)
+                        if match:
+                            hit = {key: value for key, value in item.items() if key != "description"}
+                            hits.append({**hit, "match": match, "matchField": field})
+                    by_term[query] = hits
+                matches = {"byTerm": by_term} if per_term else {"hits": by_term[""]}
+                results[source] = {**matches, "detail": detail, "error": ""}
             except Exception as error:
                 results[source] = {"hits": [], "error": describe_error(error)}
         return results
