@@ -10,6 +10,8 @@ import re
 import secrets
 import smtplib
 import ssl
+import subprocess
+import sys
 import threading
 import time
 import unicodedata
@@ -44,6 +46,9 @@ INTERVAL = 15 * 60
 DURATION = 28 * 24 * 60 * 60
 SWE = "SweClockers Marknad"
 SOURCES = ("Tradera", "Blocket", "Facebook Marketplace", SWE)
+PUBLIC_SEARCH_SOURCES = tuple(source for source in SOURCES if source != SWE)
+PUBLIC_SEARCH_LOCK = threading.Lock()
+PUBLIC_SEARCH_CACHE = {}
 MANUAL_SEARCH_URLS = {
     "Tradera": ("www.tradera.com", r"/search/?"),
     "Blocket": ("www.blocket.se", r"/recommerce/forsale/search/?"),
@@ -337,6 +342,59 @@ def request_data(request, parser, timeout=15):
             if attempt:
                 raise
         time.sleep(1)
+
+
+def public_queries(phrase):
+    tokens = query_words(phrase)
+    if not tokens or all("?" not in token for token in tokens):
+        return phrase if tokens else ""
+    anchors = [token for token in tokens if "?" not in token]
+    if anchors:
+        return " ".join(anchors)
+    return max(re.findall(r"[a-z0-9]{2,}", " ".join(tokens)), key=len, default="")
+
+
+def crawl_public(queries):
+    if not PUBLIC_SEARCH_LOCK.acquire(timeout=3):
+        raise RuntimeError("En annan sökning pågår. Försök igen om en stund.")
+    try:
+        now = time.monotonic()
+        missing = {}
+        results = {}
+        for source, terms in queries.items():
+            results[source] = {}
+            for term in terms:
+                cached = PUBLIC_SEARCH_CACHE.get((source, term))
+                if cached and now - cached[0] < 60:
+                    results[source][term] = cached[1]
+                else:
+                    missing.setdefault(source, []).append(term)
+        if missing:
+            response = subprocess.run([sys.executable, str(ROOT / "public_search.py")],
+                                      input=json.dumps(missing), encoding="utf-8", capture_output=True,
+                                      check=True, timeout=24)
+            fetched = json.loads(response.stdout)
+            for source, terms in fetched.items():
+                results[source].update(terms)
+                for term, data in terms.items():
+                    PUBLIC_SEARCH_CACHE[(source, term)] = (time.monotonic(), data)
+            if len(PUBLIC_SEARCH_CACHE) > 160:
+                oldest = sorted(PUBLIC_SEARCH_CACHE, key=lambda key: PUBLIC_SEARCH_CACHE[key][0])
+                for key in oldest[:-160]:
+                    del PUBLIC_SEARCH_CACHE[key]
+        return results
+    finally:
+        PUBLIC_SEARCH_LOCK.release()
+
+
+def matched_items(items, rules):
+    hits = {}
+    for item in items:
+        match, field = match_listing(item, rules)
+        if match:
+            hit = {key: value for key, value in item.items() if key != "description"}
+            hits[hit["url"]] = {**hit, "match": match, "matchField": field}
+    return list(hits.values())
 
 
 def sweclockers_items():
@@ -737,17 +795,42 @@ class Watcher:
                 items, detail = fetch_items()
                 by_term = {}
                 for query, query_rules in groups.items():
-                    hits = []
-                    for item in items:
-                        match, field = match_listing(item, query_rules)
-                        if match:
-                            hit = {key: value for key, value in item.items() if key != "description"}
-                            hits.append({**hit, "match": match, "matchField": field})
-                    by_term[query] = list({hit["url"]: hit for hit in hits}.values())
+                    by_term[query] = matched_items(items, query_rules)
                 matches = {"byTerm": by_term} if per_term else {"hits": by_term[""]}
                 results[source] = {**matches, "detail": detail, "error": ""}
             except Exception as error:
                 results[source] = {"hits": [], "error": describe_error(error)}
+        return results
+
+    def public_search(self, payload):
+        terms = manual_terms(payload.get("terms", ""))
+        selected = payload.get("sources", [])
+        sources = [source for source in PUBLIC_SEARCH_SOURCES if source in selected]
+        by_term = {term: list(dict.fromkeys(query for phrase in rules_from(term)[0]
+                                          if (query := public_queries(phrase)))) for term in terms}
+        queries = list(dict.fromkeys(query for variants in by_term.values() for query in variants))[:12]
+        if not sources or not queries:
+            return {source: {term: {"error": "Ange fler kända tecken för att söka på sajten."} for term in terms}
+                    for source in sources}
+        try:
+            scraped = crawl_public(dict.fromkeys(sources, queries))
+        except (OSError, ValueError, subprocess.SubprocessError, RuntimeError) as error:
+            if isinstance(error, subprocess.CalledProcessError):
+                logging.warning("Den publika sökprocessen avslutades med kod %s", error.returncode)
+            message = str(error) if isinstance(error, RuntimeError) else "Den publika sökningen kunde inte slutföras."
+            return {source: {term: {"error": message} for term in terms} for source in sources}
+        results = {}
+        for source in sources:
+            results[source] = {}
+            for term, variants in by_term.items():
+                pages = [scraped[source].get(query, {"error": "Sökningen hann inte behandla alla ord."})
+                         for query in variants]
+                items = [item for page in pages for item in page.get("items", [])]
+                errors = [page["error"] for page in pages if "error" in page]
+                if not pages or len(errors) == len(pages):
+                    results[source][term] = {"error": errors[0] if errors else "Ange fler kända tecken."}
+                else:
+                    results[source][term] = {"hits": matched_items(items, rules_from(term)), "partial": bool(errors)}
         return results
 
     def snapshot(self):
@@ -1114,6 +1197,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(self.server.watcher.edit_manual_list(payload))
             elif action == "quick-search" and PUBLIC_ORIGIN:
                 self.send(self.server.watcher.quick_search(payload))
+            elif action == "public-search" and PUBLIC_ORIGIN:
+                self.send(self.server.watcher.public_search(payload))
             elif action == "demo" and not PUBLIC_ORIGIN:
                 self.send({"history": demo(payload)})
             elif action == "connections" and not PUBLIC_ORIGIN:

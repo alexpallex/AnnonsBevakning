@@ -336,12 +336,11 @@ async function search(words, preview = false) {
       const text = node('p', '');
       const canSearch = directSources.includes(source);
       text.setAttribute('role', 'status');
-      const message = node('span', canSearch ? 'Söker …' : '');
+      const message = node('span', canSearch ? 'Söker …' : 'Kontrollerar den publika söksidan … ');
       text.append(node('strong', source + ' · '), message);
-      if (!canSearch) showSiteSearch(message, source, word);
       line.append(text);
       row.append(line);
-      if (canSearch) statuses.set(source, {line, message});
+      statuses.set(source, {line, message});
     }
     cards.set(word, {row, statuses});
   }
@@ -351,35 +350,52 @@ async function search(words, preview = false) {
     resultsByList.set(listId, saved);
   }
   refreshResults();
-  if (![...cards.values()].some(card => card.statuses.size)) return;
+  const direct = sources.filter(source => directSources.includes(source));
+  const publicSources = sources.filter(source => !directSources.includes(source));
+  await Promise.all([
+    loadSearchResults(cards, words, direct, false),
+    loadSearchResults(cards, words, publicSources, true)
+  ]);
+}
+
+async function loadSearchResults(cards, words, selectedSources, publicSearch) {
+  if (!selectedSources.length) return;
+  let responses = {};
+  let failure = '';
   try {
-    const responses = await request('quick-search', {terms:words.join('\n'), perTerm:true});
-    for (const [word, card] of cards) {
-      for (const [source, view] of card.statuses) {
-        const result = responses[source];
-        if (!result || result.error) {
-          view.message.textContent = result?.error || 'Kunde inte kontrollera källan.';
-          continue;
-        }
-        const hits = Object.hasOwn(result.byTerm, word) ? result.byTerm[word] : [];
-        const hitCount = hits.length + (hits.length === 1 ? ' möjlig träff' : ' möjliga träffar');
-        view.message.textContent = mailSources.includes(source)
-          ? hits.length ? hitCount + ' i bevakningsmejl' : 'Ingen träff i bevakningsmejlen'
-          : hits.length ? hitCount : source === feed ? 'Ingen träff i senaste annonsflödet' : 'Ingen träff i sökningen';
-        if (!hits.length) continue;
-        const items = node('ul', '');
-        items.className = 'results-list';
-        for (const hit of hits) {
-          const item = node('li', '');
-          item.append(external(hit.title, hit.url));
-          items.append(item);
-        }
-        view.line.append(items);
-      }
-    }
+    responses = await request(publicSearch ? 'public-search' : 'quick-search',
+      {terms:words.join('\n'), perTerm:true, sources:selectedSources});
   } catch (error) {
-    for (const card of cards.values()) {
-      for (const view of card.statuses.values()) view.message.textContent = error.message;
+    failure = error.message;
+  }
+  for (const [word, card] of cards) {
+    for (const source of selectedSources) {
+      const view = card.statuses.get(source);
+      const result = publicSearch ? responses[source]?.[word] : responses[source];
+      if (!result || result.error) {
+        view.message.textContent = result?.error || failure || 'Kunde inte kontrollera källan.';
+        showSiteSearch(view.message, source, word);
+        continue;
+      }
+      const hits = publicSearch ? result.hits : (Object.hasOwn(result.byTerm, word) ? result.byTerm[word] : []);
+      const hitCount = hits.length + (hits.length === 1 ? ' möjlig träff' : ' möjliga träffar');
+      const inMail = !publicSearch && mailSources.includes(source);
+      view.message.textContent = hits.length ? hitCount + (inMail ? ' i bevakningsmejl' : '')
+        : inMail ? 'Ingen träff i bevakningsmejlen'
+        : source === feed ? 'Ingen träff i senaste annonsflödet' : 'Ingen träff på den lästa söksidan';
+      if (result.partial) {
+        view.message.append(' · Delvis genomförd sökning');
+        showSiteSearch(view.message, source, word);
+      }
+      if (!hits.length) continue;
+      const items = node('ul', '');
+      items.className = 'results-list';
+      for (const hit of hits) {
+        const item = node('li', '');
+        item.append(external(hit.title, hit.url));
+        items.append(item);
+      }
+      view.line.append(items);
     }
   }
 }
