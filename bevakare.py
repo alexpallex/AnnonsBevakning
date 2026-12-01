@@ -190,6 +190,30 @@ def rules_from(value):
             for line in value.splitlines() if words(line)]
 
 
+def manual_terms(value):
+    terms = {}
+    for line in value.splitlines():
+        term = line.strip()
+        if words(term):
+            terms.setdefault(term.casefold(), term)
+    return list(terms.values())
+
+
+def manual_options(payload):
+    sources = [source for source in SOURCES if source in payload.get("sources", SOURCES)]
+    templates = {}
+    for source, value in payload.get("templates", {}).items():
+        host, path = MANUAL_SEARCH_URLS[source]
+        value = value.strip()
+        if not value:
+            continue
+        url = urlsplit(value)
+        if url.scheme != "https" or url.netloc != host or not re.fullmatch(path, url.path):
+            raise ValueError(f"Klistra in en HTTPS-länk till sökresultaten på {source}.")
+        templates[source] = url._replace(fragment="").geturl()
+    return {"sources": sources, "templates": templates}
+
+
 def model_words(value):
     parts = " ".join(part for token in words(value) for part in re.findall(r"[a-z]+|[0-9]+", token))
     parts = re.sub(r"\bplay\s*station\b", "ps", parts)
@@ -572,25 +596,10 @@ class Watcher:
         self.rules_revision = 0
 
     def save_manual(self, payload):
-        rules = {}
-        for line in payload.get("rules", "").splitlines():
-            term = line.strip()
-            if words(term):
-                rules.setdefault(term.casefold(), term)
-        sources = [source for source in SOURCES if source in payload.get("sources", [])]
-        templates = {}
-        for source, value in payload.get("templates", {}).items():
-            host, path = MANUAL_SEARCH_URLS[source]
-            value = value.strip()
-            if not value:
-                continue
-            url = urlsplit(value)
-            if url.scheme != "https" or url.netloc != host or not re.fullmatch(path, url.path):
-                raise ValueError(f"Klistra in en HTTPS-länk till sökresultaten på {source}.")
-            templates[source] = url._replace(fragment="").geturl()
-        manual = {"sources": sources, "templates": templates}
+        rules = manual_terms(payload.get("rules", ""))
+        manual = manual_options(payload)
         with self.lock:
-            draft = {**self.state, "rules": "\n".join(rules.values()), "manual": manual,
+            draft = {**self.state, "rules": "\n".join(rules), "manual": manual,
                      "active": False, "paused": True, "next": 0}
             write_state(draft)
             self.state = draft
@@ -614,6 +623,78 @@ class Watcher:
         except Exception as error:
             result["feedError"] = describe_error(error)
         return result
+
+    def edit_manual_list(self, payload):
+        action = payload.get("action")
+        with self.lock:
+            lists = deepcopy(self.state.get("manualLists") or [
+                {"id": "default", "name": "Min lista", "terms": manual_terms(self.state["rules"])}
+            ])
+            list_id = payload.get("id")
+            options = manual_options(payload["options"]) if "options" in payload else self.state.get("manual")
+            if action == "create":
+                name = payload.get("name", "").strip()
+                if not name or len(name) > 80:
+                    raise ValueError("Ange ett listnamn på 1–80 tecken.")
+                list_id = secrets.token_urlsafe(12)
+                lists.append({"id": list_id, "name": name, "terms": []})
+            else:
+                listing = next((item for item in lists if item["id"] == list_id), None)
+                if listing is None:
+                    raise ValueError("Välj en söklista.")
+                current = listing["terms"]
+                if action == "add":
+                    incoming = manual_terms(payload.get("term", ""))
+                    if not incoming:
+                        raise ValueError("Skriv ett sökord först.")
+                    known = {word.casefold() for word in current}
+                    current.extend(term for term in incoming if term.casefold() not in known)
+                elif action in {"edit", "remove"}:
+                    original = payload.get("original")
+                    if original not in current:
+                        raise ValueError("Sökordet har redan ändrats eller tagits bort.")
+                    if action == "remove":
+                        current.remove(original)
+                    else:
+                        incoming = manual_terms(payload.get("term", ""))
+                        if len(incoming) != 1:
+                            raise ValueError("Skriv ett sökord på en rad.")
+                        if any(term != original and term.casefold() == incoming[0].casefold() for term in current):
+                            raise ValueError("Sökordet finns redan i listan.")
+                        current[current.index(original)] = incoming[0]
+                elif action != "options":
+                    raise ValueError("Okänd liståtgärd.")
+            draft = {**self.state, "manualLists": lists, "manual": options, "active": False,
+                     "paused": True, "next": 0}
+            write_state(draft)
+            self.state = draft
+            self.rules_revision += 1
+            self.wake.set()
+        return {"lists": lists, "id": list_id}
+
+    def quick_search(self, payload):
+        rules = rules_from("\n".join(manual_terms(payload.get("terms", ""))))
+        options = manual_options(payload)
+        settings = read_settings()
+        direct = {SWE: sweclockers_items}
+        if "Tradera" in available(settings)[0] and "Tradera" not in options["templates"]:
+            direct["Tradera"] = lambda: tradera_items({"zip": "", "maxPrice": ""}, settings, rules)
+        results = {}
+        for source, fetch_items in direct.items():
+            if not rules or source not in options["sources"]:
+                continue
+            try:
+                items, detail = fetch_items()
+                hits = []
+                for hit in items:
+                    term, field = match_listing(hit, rules)
+                    if term:
+                        hit.pop("description", None)
+                        hits.append({**hit, "match": term, "matchField": field})
+                results[source] = {"hits": hits, "detail": detail, "error": ""}
+            except Exception as error:
+                results[source] = {"hits": [], "error": describe_error(error)}
+        return results
 
     def snapshot(self):
         with self.lock:
@@ -975,6 +1056,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(self.server.watcher.save_manual(payload))
             elif action == "manual-search" and PUBLIC_ORIGIN:
                 self.send(self.server.watcher.manual_search(payload))
+            elif action == "manual-list" and PUBLIC_ORIGIN:
+                self.send(self.server.watcher.edit_manual_list(payload))
+            elif action == "quick-search" and PUBLIC_ORIGIN:
+                self.send(self.server.watcher.quick_search(payload))
             elif action == "demo" and not PUBLIC_ORIGIN:
                 self.send({"history": demo(payload)})
             elif action == "connections" and not PUBLIC_ORIGIN:

@@ -15,9 +15,9 @@ h2{font-size:1.2rem;margin:0 0 .5rem}
 h3{font-size:1rem;margin:0 0 .35rem;overflow-wrap:anywhere}
 p{margin:.5rem 0}
 .muted,small{color:var(--muted)}
-form,section{margin-top:1.5rem;padding:clamp(16px,4vw,25px);background:var(--panel);border:1px solid var(--line);border-radius:16px}
+section{margin-top:1.5rem;padding:clamp(16px,4vw,25px);background:var(--panel);border:1px solid var(--line);border-radius:16px}
 label,summary{font-weight:600}
-textarea,input[type=url]{width:100%;margin:.3rem 0 .45rem;padding:.65rem .75rem;border-radius:8px;border:1px solid var(--line);background:#101719;color:inherit;font:inherit}
+textarea,input[type=url],input[type=text],select{width:100%;margin:.3rem 0 .45rem;padding:.65rem .75rem;border-radius:8px;border:1px solid var(--line);background:#101719;color:inherit;font:inherit}
 textarea{resize:vertical}
 fieldset{border:0;padding:0;margin:1.1rem 0}
 legend{font-weight:600;margin-bottom:.3rem}
@@ -36,6 +36,11 @@ a{color:var(--accent);text-underline-offset:.2em}
 .row:first-child{margin-top:.8rem}
 .results-list{margin:.65rem 0;padding-left:1.25rem}
 .results-list li{margin:.3rem 0;overflow-wrap:anywhere}
+.term-list{list-style:none;padding:0;margin:.65rem 0 1rem}
+.term-list li{display:flex;align-items:center;justify-content:space-between;gap:.45rem 1rem;flex-wrap:wrap;border-top:1px solid var(--line);padding:.5rem 0;overflow-wrap:anywhere}
+.term-list button{font-size:.875rem;padding:.3rem .6rem}
+#term-form,#new-list{margin-top:1rem}
+#configuration{margin-top:1rem}
 .error{color:#ffb5a7}
 [hidden]{display:none!important}
 </style>
@@ -43,37 +48,45 @@ a{color:var(--accent);text-underline-offset:.2em}
 <body>
 <main>
 <h1>AnnonsBevakning</h1>
-<p class="muted">Spara dina sökord och sök när det passar.</p>
-<p id="feedback" role="status">Öppnar din söklista …</p>
-<form id="search" hidden>
-  <label for="terms">Sökord, ett per rad</label>
-  <textarea id="terms" rows="5" spellcheck="false" aria-describedby="terms-help"></textarea>
-  <small id="terms-help">Det du skriver finns kvar efter F5 i den här webbläsaren. Spara listan för att använda den på andra enheter.</small>
-  <fieldset>
-    <legend>Sajter</legend>
-    <div class="choices" id="choices"></div>
-  </fieldset>
-  <details>
-    <summary>Plats, pris och andra filter</summary>
-    <p class="muted">Ställ in filtren på sajten och klistra in adressen till sökresultaten här en gång. Vi behåller filtren och byter ut sökordet.</p>
-    <div class="filters" id="filters"></div>
-    <small>SweClockers-flödet kan sökas här på ord, utan plats- eller prisfilter.</small>
+<p id="feedback" role="status">Öppnar dina söklistor …</p>
+<section id="lists" hidden aria-label="Söklistor">
+  <label for="list-choice">Söklista</label>
+  <select id="list-choice"></select>
+  <details id="new-list">
+    <summary>Skapa ny lista</summary>
+    <form id="create-form">
+      <label for="list-name">Listnamn</label>
+      <input id="list-name" type="text" maxlength="80" required>
+      <button type="submit">Skapa lista</button>
+    </form>
   </details>
-  <div class="actions">
-    <button class="primary" type="submit" value="search">Sök nu</button>
-    <button type="submit" value="save">Spara listan</button>
-  </div>
-</form>
-<section id="links-panel" aria-labelledby="links-heading" hidden>
-  <h2 id="links-heading">Sökningar på annonssajterna</h2>
-  <p class="muted">Öppna en sökning för att se sajtens aktuella annonser. Länkarna öppnas i en ny flik.</p>
-  <div id="links"></div>
+  <form id="term-form">
+    <label for="term">Nytt sökord</label>
+    <textarea id="term" rows="1" spellcheck="false" required></textarea>
+    <div class="actions">
+      <button type="submit" class="primary" id="add">Lägg till i listan</button>
+      <button type="button" id="cancel" hidden>Avbryt ändring</button>
+    </div>
+  </form>
+  <p id="empty" class="muted">Listan är tom.</p>
+  <ul id="saved-terms" class="term-list"></ul>
+  <button type="button" id="search-all" hidden>Sök nu</button>
+  <button type="button" id="import" hidden>Importera tidigare osparade sökord</button>
+  <details id="configuration">
+    <summary>Sajter och filter</summary>
+    <fieldset>
+      <legend>Sajter</legend>
+      <div class="choices" id="choices"></div>
+    </fieldset>
+    <p class="muted">För plats eller pris, ställ in filtren på sajten och klistra in adressen till sökresultaten. Länken används för alla sökord.</p>
+    <div class="filters" id="filters"></div>
+  </details>
 </section>
-<section id="feed-panel" aria-labelledby="feed-heading" hidden>
-  <h2 id="feed-heading">SweClockers Marknad</h2>
-  <p id="feed-status"></p>
-  <ul id="feed-hits" class="results-list" hidden></ul>
-  <a href="https://www.sweclockers.com/marknad/" target="_blank" rel="noopener noreferrer">Öppna hela marknaden</a>
+<section id="results" aria-labelledby="results-heading" hidden>
+  <h2 id="results-heading">Sökresultat</h2>
+  <p id="results-status" role="status"></p>
+  <div id="direct-results"></div>
+  <div id="links"></div>
 </section>
 </main>
 <script>
@@ -85,20 +98,24 @@ const siteSearches = {
 const feed = 'SweClockers Marknad';
 const sources = [...Object.keys(siteSearches), feed];
 const token = document.querySelector('meta[name=watch-token]').content;
-const form = document.querySelector('#search');
-const terms = document.querySelector('#terms');
-const termsHelp = document.querySelector('#terms-help');
-const draftKey = 'annonsbevakning:sokord-utkast';
-const feedback = document.querySelector('#feedback');
-const linksPanel = document.querySelector('#links-panel');
-const feedPanel = document.querySelector('#feed-panel');
+const element = id => document.getElementById(id);
+const choice = element('list-choice');
+const term = element('term');
+const add = element('add');
+const resultPanel = element('results');
 const choices = new Map();
 const templates = new Map();
+const legacyKey = 'annonsbevakning:sokord-utkast';
+const selectedKey = 'annonsbevakning:vald-lista';
+let lists = [];
+let editing = null;
+let saving = false;
+let searchGeneration = 0;
 
 function node(tag, caption) {
-  const element = document.createElement(tag);
-  element.textContent = caption;
-  return element;
+  const item = document.createElement(tag);
+  item.textContent = caption;
+  return item;
 }
 
 function external(caption, href) {
@@ -109,22 +126,32 @@ function external(caption, href) {
   return anchor;
 }
 
+function browserValue(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function writeBrowserValue(key, value) {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {}
+}
+
 for (const source of sources) {
   const input = document.createElement('input');
   input.type = 'checkbox';
-  const choice = node('label', source);
-  choice.prepend(input);
+  const label = node('label', source);
+  label.prepend(input);
   choices.set(source, input);
-  document.querySelector('#choices').append(choice);
+  element('choices').append(label);
   if (source !== feed) {
     const filter = node('label', source + ' – länk med filter');
     const url = document.createElement('input');
     url.type = 'url';
     url.autocomplete = 'off';
-    url.spellcheck = false;
     filter.append(url);
     templates.set(source, url);
-    document.querySelector('#filters').append(filter);
+    element('filters').append(filter);
   }
 }
 
@@ -139,111 +166,228 @@ async function request(action, payload) {
   return data;
 }
 
-function setFeedback(message, error = false) {
-  feedback.textContent = message;
-  feedback.hidden = !message;
-  feedback.classList.toggle('error', error);
+function feedback(message, error = false) {
+  const status = element('feedback');
+  status.textContent = message;
+  status.hidden = !message;
+  status.classList.toggle('error', error);
 }
 
-function termsStorageUnavailable() {
-  termsHelp.textContent = 'Webbläsaren blockerar lokal lagring. Klicka på Spara listan innan du laddar om.';
+function termDraftKey(id) { return 'annonsbevakning:utkast:' + id; }
+
+function resetEditor() {
+  editing = null;
+  term.value = browserValue(termDraftKey(choice.value)) || '';
+  add.textContent = 'Lägg till i listan';
+  element('cancel').hidden = true;
 }
 
-terms.addEventListener('input', () => {
+function renderLists(id) {
+  choice.replaceChildren(...lists.map(list => {
+    const option = node('option', list.name);
+    option.value = list.id;
+    return option;
+  }));
+  choice.value = lists.some(list => list.id === id) ? id : lists[0].id;
+  writeBrowserValue(selectedKey, choice.value);
+  const selected = lists.find(list => list.id === choice.value);
+  const rows = selected.terms.map(word => {
+    const row = node('li', '');
+    const buttons = node('span', '');
+    buttons.className = 'actions';
+    const edit = node('button', 'Ändra');
+    edit.type = 'button';
+    edit.setAttribute('aria-label', 'Ändra ' + word);
+    edit.onclick = () => {
+      if (saving) return;
+      editing = word;
+      term.value = word;
+      add.textContent = 'Spara ändring';
+      element('cancel').hidden = false;
+      term.focus();
+      term.select();
+    };
+    const remove = node('button', 'Ta bort');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', 'Ta bort ' + word);
+    remove.onclick = async () => {
+      if (await updateList({action:'remove', original:word}) && editing === word) resetEditor();
+    };
+    buttons.append(edit, remove);
+    row.append(node('span', word), buttons);
+    return row;
+  });
+  element('saved-terms').replaceChildren(...rows);
+  element('empty').hidden = !!rows.length;
+  element('search-all').hidden = !rows.length;
+  element('import').hidden = !browserValue(legacyKey)?.trim();
+}
+
+function searchOptions() {
+  return {
+    sources: sources.filter(source => choices.get(source).checked),
+    templates: Object.fromEntries([...templates].map(([source, input]) => [source, input.value]))
+  };
+}
+
+async function updateList(change) {
+  if (saving) return null;
+  saving = true;
+  choice.disabled = add.disabled = true;
   try {
-    localStorage.setItem(draftKey, terms.value);
-  } catch {
-    termsStorageUnavailable();
+    const result = await request('manual-list', {id:choice.value, ...change});
+    lists = result.lists;
+    renderLists(result.id);
+    feedback('');
+    return result;
+  } catch (error) {
+    feedback(error.message, true);
+    return null;
+  } finally {
+    saving = choice.disabled = add.disabled = false;
   }
-});
+}
 
-function showResults(result) {
-  const linkedSources = sources.filter(source => result.sources.includes(source) && source !== feed);
-  const rows = result.rules.split('\n').filter(Boolean).map(term => {
+function renderLinks(words, options) {
+  const linkSources = options.sources.filter(source => source !== feed);
+  element('links').replaceChildren();
+  if (!linkSources.length) return;
+  element('links').append(node('p', 'Öppna en sökning för att se sajtens aktuella annonser.'));
+  for (const word of words) {
     const row = node('div', '');
     row.className = 'row';
     const links = node('div', '');
     links.className = 'links';
-    for (const source of linkedSources) {
+    for (const source of linkSources) {
       const [base, parameter] = siteSearches[source];
-      const url = new URL(result.templates[source] || base);
-      url.searchParams.set(parameter, term);
-      links.append(external(source, url));
+      for (const variant of word.split('|').map(value => value.trim()).filter(Boolean)) {
+        const url = new URL(options.templates[source] || base);
+        url.searchParams.set(parameter, variant);
+        const anchor = external(source, url);
+        anchor.setAttribute('aria-label', source + ' – ' + variant);
+        if (word.includes('|')) anchor.textContent += ' – ' + variant;
+        links.append(anchor);
+      }
     }
-    row.append(node('h3', term), links);
-    return row;
-  });
-  document.querySelector('#links').replaceChildren(...rows);
-  linksPanel.hidden = !linkedSources.length;
-  feedPanel.hidden = !result.sources.includes(feed);
-  const feedStatus = document.querySelector('#feed-status');
-  feedStatus.textContent = result.feedError ? 'Kunde inte läsa annonsflödet. ' + result.feedError
-    : result.hits.length ? result.hits.length + ' möjliga träffar i det senaste annonsflödet.'
-    : 'Inga träffar i det senaste annonsflödet.';
-  feedStatus.classList.toggle('error', !!result.feedError);
-  const hits = document.querySelector('#feed-hits');
-  hits.replaceChildren(...result.hits.map(hit => {
-    const item = node('li', '');
-    item.append(external(hit.title, hit.url), node('small', ' · ' + hit.match));
-    return item;
-  }));
-  hits.hidden = !result.hits.length;
+    row.append(node('h3', word), links);
+    element('links').append(row);
+  }
 }
 
-form.addEventListener('submit', async event => {
-  event.preventDefault();
-  const search = event.submitter?.value !== 'save';
-  const payload = {
-    rules: terms.value,
-    sources: sources.filter(source => choices.get(source).checked),
-    templates: Object.fromEntries([...templates].map(([source, input]) => [source, input.value]))
-  };
-  if (search && (!payload.rules.trim() || !payload.sources.length)) {
-    setFeedback('Lägg till ett sökord och välj minst en sajt.', true);
-    return;
-  }
-  const controls = [...form.elements].filter(control => control.tagName !== 'FIELDSET');
-  controls.forEach(control => { control.disabled = true; });
-  setFeedback(search ? 'Tar fram sökningarna …' : 'Sparar listan …');
+async function search(words, options) {
+  const generation = ++searchGeneration;
+  resultPanel.hidden = false;
+  element('results-heading').textContent = words.length === 1 ? 'Sökresultat för ' + words[0] : 'Sökresultat';
+  element('direct-results').replaceChildren();
+  const status = element('results-status');
+  status.textContent = options.sources.length ? 'Hämtar träffar från anslutna källor …' : 'Välj minst en sajt under Sajter och filter.';
+  renderLinks(words, options);
+  if (!options.sources.length) return;
   try {
-    const result = await request(search ? 'manual-search' : 'manual-save', payload);
-    try {
-      if (localStorage.getItem(draftKey) === payload.rules) localStorage.removeItem(draftKey);
-    } catch {
-      termsStorageUnavailable();
-    }
-    terms.value = result.rules;
-    if (search && result.rules) {
-      showResults(result);
-      setFeedback('');
-    } else {
-      linksPanel.hidden = feedPanel.hidden = true;
-      setFeedback(search ? 'Skriv minst ett sökord som innehåller bokstäver eller siffror.' : 'Listan och dina filter är sparade.', search);
+    const responses = await request('quick-search', {...options, terms:words.join('\n')});
+    if (generation !== searchGeneration) return;
+    status.textContent = '';
+    for (const [source, result] of Object.entries(responses)) {
+      element('direct-results').append(node('h3', source));
+      if (result.error || !result.hits.length) {
+        const message = result.error ? 'Kunde inte hämta träffar. ' + result.error
+          : source === feed ? 'Inga träffar i det senaste annonsflödet.' : 'Inga träffar i sökningen.';
+        element('direct-results').append(node('p', message));
+        continue;
+      }
+      const items = node('ul', '');
+      items.className = 'results-list';
+      for (const hit of result.hits) {
+        const item = node('li', '');
+        item.append(external(hit.title, hit.url));
+        items.append(item);
+      }
+      element('direct-results').append(items);
     }
   } catch (error) {
-    setFeedback(error.message, true);
-  } finally {
-    controls.forEach(control => { control.disabled = false; });
+    if (generation === searchGeneration) status.textContent = error.message;
+  }
+}
+
+function clearResults() {
+  searchGeneration += 1;
+  resultPanel.hidden = true;
+}
+
+term.addEventListener('input', () => {
+  if (!editing) writeBrowserValue(termDraftKey(choice.value), term.value);
+});
+term.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    element('term-form').requestSubmit();
   }
 });
+choice.addEventListener('change', () => {
+  renderLists(choice.value);
+  resetEditor();
+  clearResults();
+});
+element('cancel').onclick = resetEditor;
+
+element('create-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const input = element('list-name');
+  if (await updateList({action:'create', name:input.value})) {
+    input.value = '';
+    element('new-list').open = false;
+    resetEditor();
+    clearResults();
+    term.focus();
+  }
+});
+
+element('term-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const words = term.value.split('\n').map(word => word.trim()).filter(Boolean);
+  const options = searchOptions();
+  const result = await updateList({action:editing ? 'edit' : 'add', term:term.value, original:editing, options});
+  if (!result) return;
+  if (!editing) writeBrowserValue(termDraftKey(result.id), '');
+  resetEditor();
+  term.focus();
+  await search(words, options);
+});
+
+element('search-all').onclick = async () => {
+  const options = searchOptions();
+  const result = await updateList({action:'options', options});
+  if (!result) return;
+  const list = result.lists.find(item => item.id === result.id);
+  if (list.terms.length) await search(list.terms, options);
+};
+
+element('import').onclick = async () => {
+  const previous = browserValue(legacyKey);
+  if (!previous?.trim()) return;
+  const result = await updateList({action:'add', term:previous});
+  if (result) {
+    writeBrowserValue(legacyKey, '');
+    element('import').hidden = true;
+  }
+};
 
 async function initialize() {
   try {
     const key = location.hash.slice(1);
     if (key) await request('unlock', {key});
     const state = await request('state');
-    terms.value = state.rules;
-    try {
-      terms.value = localStorage.getItem(draftKey) ?? state.rules;
-    } catch {
-      termsStorageUnavailable();
-    }
+    lists = state.manualLists || [{
+      id:'default', name:'Min lista', terms:state.rules.split('\n').map(line => line.trim()).filter(Boolean)
+    }];
     for (const [source, input] of choices) input.checked = (state.manual?.sources ?? sources).includes(source);
     for (const [source, input] of templates) input.value = state.manual?.templates?.[source] || '';
-    form.hidden = false;
-    setFeedback('');
+    renderLists(browserValue(selectedKey));
+    resetEditor();
+    element('lists').hidden = false;
+    feedback('');
   } catch (error) {
-    setFeedback(error.message, true);
+    feedback(error.message, true);
   }
 }
 initialize();
