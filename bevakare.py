@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import imaplib
 import json
 import logging
@@ -19,13 +20,15 @@ from difflib import SequenceMatcher
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent
 PORT = int(os.environ.get("PORT", "8764"))
@@ -35,9 +38,12 @@ INVITE_KEY = os.environ.get("WATCH_LINK_KEY", "")
 RECIPIENT = os.environ.get("WATCH_RECIPIENT", "").strip()
 DATA = Path(os.environ["WATCH_DATA_DIR"]) if os.environ.get("WATCH_DATA_DIR") else None
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
+DATABASE_EXPIRES = int(os.environ.get("WATCH_DB_EXPIRES", "0"))
+HOST_ALWAYS_ON = os.environ.get("WATCH_ALWAYS_ON") == "1"
 INTERVAL = 15 * 60
-DURATION = 14 * 24 * 60 * 60
-SOURCES = ("Tradera", "Blocket", "Facebook Marketplace")
+DURATION = 28 * 24 * 60 * 60
+SWE = "SweClockers Marknad"
+SOURCES = ("Tradera", "Blocket", "Facebook Marketplace", SWE)
 CONNECTION_FIELDS = {
     "tradera": ("app_id", "app_key"),
     "imap": ("host", "port", "user", "password", "blocket_folder", "facebook_folder"),
@@ -52,7 +58,7 @@ SESSION = hashlib.sha256(("annonsbevakaren-session:" + INVITE_KEY).encode()).hex
 DEFAULT = {
     "rules": "", "zip": "", "area": "", "maxPrice": "", "email": "",
     "sources": list(SOURCES), "start": 0, "end": 0, "active": False,
-    "next": 0, "last": 0, "status": {}, "history": {}, "mailStatus": "",
+    "next": 0, "last": 0, "status": {}, "lastSuccess": {}, "history": {}, "mailStatus": "",
 }
 
 
@@ -117,6 +123,7 @@ def read_settings():
         "smtp": {"host": os.environ.get("SMTP_HOST"), "port": os.environ.get("SMTP_PORT", "465"),
                  "user": os.environ.get("SMTP_USER"), "password": os.environ.get("SMTP_PASSWORD"),
                  "from": os.environ.get("SMTP_FROM")},
+        "mail_api": {"key": os.environ.get("SMTP2GO_API_KEY"), "from": os.environ.get("SMTP2GO_FROM")},
     }
 
 
@@ -126,10 +133,13 @@ def available(settings):
     if tradera.get("app_id") and tradera.get("app_key"):
         sources.append("Tradera")
     if all(imap.get(key) for key in ("host", "user", "password")):
-        for source, field in zip(SOURCES[1:], ("blocket_folder", "facebook_folder")):
+        for source, field in zip(SOURCES[1:3], ("blocket_folder", "facebook_folder")):
             if imap.get(field):
                 sources.append(source)
-    return sources, all(smtp.get(key) for key in ("host", "user", "password"))
+    sources.append(SWE)
+    mail_api = settings.get("mail_api", {})
+    return sources, bool(mail_api.get("key") and mail_api.get("from")) or all(
+        smtp.get(key) for key in ("host", "user", "password"))
 
 
 def local_connections(settings):
@@ -176,7 +186,10 @@ def rules_from(value):
 
 
 def model_words(value):
-    return [part for token in words(value) for part in re.findall(r"[a-z]+|[0-9]+", token)]
+    parts = " ".join(part for token in words(value) for part in re.findall(r"[a-z]+|[0-9]+", token))
+    parts = re.sub(r"\bplay\s*station\b", "ps", parts)
+    parts = re.sub(r"\bgeforce (?=[2345][0-9]{3}\b)", "rtx ", parts)
+    return parts.split()
 
 
 def matches(title, phrase):
@@ -224,6 +237,72 @@ def match_rule(title, rules):
                key=lambda term: (len(model_words(term)), len(term)), default=None)
 
 
+def match_listing(hit, rules):
+    term = match_rule(hit["title"], rules)
+    if term:
+        return term, "rubrik"
+    description = hit.get("description")
+    if not description:
+        return None, None
+    title_numbers = {word for word in model_words(hit["title"]) if word.isdecimal()}
+    for line in rules:
+        for phrase in line:
+            numbers = {word for word in model_words(phrase) if word.isdecimal()}
+            if numbers and title_numbers - numbers:
+                continue
+            if matches(description, phrase):
+                return phrase, "beskrivning"
+    return None, None
+
+
+def request_data(request, parser, timeout=15):
+    for attempt in range(2):
+        try:
+            with urlopen(request, timeout=timeout, context=TLS) as response:
+                return parser(response)
+        except HTTPError as error:
+            if attempt or not 500 <= error.code < 600:
+                raise
+        except (URLError, TimeoutError):
+            if attempt:
+                raise
+        time.sleep(1)
+
+
+def sweclockers_items():
+    url = "https://www.sweclockers.com/feeds/marknad"
+    request = Request(url, headers={"Accept": "application/rss+xml, application/xml, text/xml",
+                                    "User-Agent": "AnnonsBevakning/1.0 (RSS-klient)"})
+    payload = request_data(request, lambda response: response.read(2_000_001))
+    if len(payload) > 2_000_000 or b"<!DOCTYPE" in payload.upper() or b"<!ENTITY" in payload.upper():
+        raise RuntimeError("RSS-flödet var för stort eller hade ett oväntat format.")
+    root = ElementTree.fromstring(payload)
+    channel = root.find("channel")
+    if channel is None:
+        raise RuntimeError("RSS-flödet innehöll ingen annonskanal.")
+    rows = []
+    for item in channel.findall("item"):
+        url = urlsplit(item.findtext("link", ""))
+        path = re.search(r"^/marknad/(?:annons/)?(\d+)(?:[-/]|$)", url.path)
+        title = item.findtext("title", "").strip()
+        if (url.scheme not in {"https", "http"} or url.hostname not in {"www.sweclockers.com", "sweclockers.com"}
+                or not path or not title or re.search(r"^\[(?:köpes|sökes)\]", title, re.I)):
+            continue
+        hit = record(SWE, (path[1], "https://www.sweclockers.com" + url.path), title)
+        hit["description"] = re.sub(r"<[^>]*>", " ", item.findtext("description", ""))[:1800]
+        try:
+            hit["published"] = int(parsedate_to_datetime(item.findtext("pubDate", "")).timestamp())
+        except (ValueError, TypeError, OverflowError):
+            pass
+        rows.append(hit)
+    if channel.findall("item") and not rows:
+        raise RuntimeError("RSS-formatet ändrades eller saknar giltiga säljannonser.")
+    latest = max((hit.get("published", 0) for hit in rows), default=0)
+    if latest and time.time() - latest > 7 * 86400:
+        raise RuntimeError("RSS-flödet innehåller inga annonser publicerade den senaste veckan.")
+    return rows, f"{len(rows)} annonser i det senaste RSS-flödet"
+
+
 def listing_link(source, value):
     try:
         url = urlsplit(value)
@@ -259,6 +338,7 @@ def tradera_items(config, settings, rules):
         return [], "Ange App-ID och App Key i anslutningar.json."
     results = {}
     truncated = False
+    queries = {}
     for line in rules:
         # OR gives the local similarity filter a chance to see spelling variants.
         query = " ".join(dict.fromkeys(word for term in line
@@ -266,6 +346,16 @@ def tradera_items(config, settings, rules):
                                       if len(word) >= 2))
         if not query:
             query = line[0]
+        alternates = []
+        for term in line:
+            tokens = model_words(term)
+            if tokens[:2] == ["ps", "5"]:
+                alternates.append("ps5 playstation")
+            if "rtx" in tokens:
+                alternates.append("geforce")
+        query = " ".join(dict.fromkeys((query + " " + " ".join(alternates)).split()))
+        queries[query] = None
+    for query in queries:
         body = {"searchWords": query, "categoryId": 0, "mode": "Or",
                 "orderBy": "StartDateDescending", "itemStatus": "Active", "itemsPerPage": 240}
         if config["zip"]:
@@ -277,8 +367,7 @@ def tradera_items(config, settings, rules):
                           data=json.dumps(body).encode(), method="POST",
                           headers={"Content-Type": "application/json", "Accept": "application/json",
                                    "X-App-Id": str(tradera["app_id"]), "X-App-Key": str(tradera["app_key"])})
-        with urlopen(request, timeout=15, context=TLS) as response:
-            data = json.load(response)
+        data = request_data(request, json.load)
         if data.get("errors") or "items" not in data:
             raise RuntimeError("Tradera svarade med ett sökfel. Kontrollera sökord och filter.")
         truncated |= (data.get("totalNumberOfPages") or 0) > 1
@@ -291,7 +380,18 @@ def tradera_items(config, settings, rules):
             if price is None:
                 price = item.get("nextBid")
             region = f"Postnummerfilter {config['zip']}" if config["zip"] else ""
-            results[link[0]] = record("Tradera", link, title, region, price)
+            hit = record("Tradera", link, title, region, price)
+            if isinstance(item.get("longDescription"), str):
+                hit["description"] = re.sub(r"<[^>]*>", " ", item["longDescription"])[:1800]
+            started = item.get("startDate")
+            if isinstance(started, str):
+                try:
+                    published = datetime.fromisoformat(started)
+                    if published.tzinfo is not None:
+                        hit["published"] = int(published.timestamp())
+                except ValueError:
+                    pass
+            results[link[0]] = hit
     status = f"{len(results)} annonser kontrollerade"
     if truncated:
         status += " · bara de 240 nyaste per sökning. Precisera sökorden vid behov."
@@ -401,6 +501,18 @@ def mail_items(source, config, settings, rules):
 
 
 def send_mail(settings, recipient, subject, body):
+    mail_api = settings.get("mail_api", {})
+    if mail_api.get("key") and mail_api.get("from"):
+        request = Request("https://api.smtp2go.com/v3/email/send",
+                          data=json.dumps({"sender": mail_api["from"], "to": [recipient],
+                                           "subject": subject, "text_body": body}).encode(),
+                          method="POST",
+                          headers={"Content-Type": "application/json", "X-Smtp2go-Api-Key": mail_api["key"]})
+        with urlopen(request, timeout=12, context=TLS) as response:
+            result = json.load(response).get("data", {})
+        if result.get("succeeded") != 1:
+            raise RuntimeError("E-posttjänsten accepterade inte utskicket.")
+        return
     smtp = settings.get("smtp", {})
     if not all(smtp.get(key) for key in ("host", "user", "password")):
         raise RuntimeError("Ange SMTP-server, användarnamn och applösenord i anslutningar.json.")
@@ -424,7 +536,7 @@ def send_mail(settings, recipient, subject, body):
 def describe_error(error):
     # Provider error messages can include mailbox or authentication details.
     if isinstance(error, HTTPError):
-        return f"Tradera svarade HTTP {error.code}. Kontrollera nycklar eller API-status."
+        return f"Tjänsten svarade HTTP {error.code}."
     if isinstance(error, RuntimeError):
         return str(error)
     return f"Anslutningen misslyckades ({type(error).__name__}). Kontrollera inställningarna."
@@ -432,9 +544,6 @@ def describe_error(error):
 
 def validated(payload):
     rules = payload.get("rules", "").strip()
-    rule_lines = rules_from(rules)
-    if len(rules) > 900 or len(rule_lines) > 8 or any(len(line) > 5 for line in rule_lines):
-        raise ValueError("Använd högst åtta rader och fem namn per rad.")
     zip_code = re.sub(r"\s+", "", payload.get("zip", ""))
     if zip_code and not re.fullmatch(r"\d{3,5}", zip_code):
         raise ValueError("Ange 3–5 siffror i postnumret.")
@@ -459,11 +568,63 @@ class Watcher:
 
     def snapshot(self):
         with self.lock:
-            state = {key: deepcopy(value) for key, value in self.state.items() if key != "history"}
+            state = {key: deepcopy(value) for key, value in self.state.items()
+                     if key not in {"history", "emailChallenge", "emailLastRequest"}}
             history = self.state["history"]
+            state["emailPending"] = self.state.get("emailChallenge", {}).get("address", "")
             state.update(busy=self.busy, hits=len(history),
-                         recent=deepcopy(list(history.values())[-60:][::-1]))
+                         recent=deepcopy(sorted(history.values(), key=lambda hit: (hit["time"], hit["id"]),
+                                                reverse=True)[:60]))
             return state
+
+    def export_hits(self):
+        with self.lock:
+            return sorted(deepcopy(list(self.state["history"].values())), key=lambda hit: hit["time"], reverse=True)
+
+    def update_email(self, action, payload):
+        settings = read_settings()
+        with self.lock:
+            challenge = self.state.get("emailChallenge", {})
+            now = int(time.time())
+            draft = dict(self.state)
+            if action == "email-request":
+                address = str(payload.get("email", "")).strip()
+                if not EMAIL.fullmatch(address) or len(address) > 254:
+                    raise ValueError("Kontrollera e-postadressen.")
+                if not available(settings)[1]:
+                    raise ValueError("E-posttjänsten är inte ansluten.")
+                if now - draft.get("emailLastRequest", 0) < 60:
+                    raise ValueError("Vänta en minut innan du begär en ny kod.")
+                code = f"{secrets.randbelow(1_000_000):06d}"
+                draft["emailLastRequest"] = now
+                write_state(draft)
+                self.state = dict(draft)
+                self.rules_revision += 1
+                send_mail(settings, address, "Kod för AnnonsBevakning",
+                          f"Din kod för att aktivera e-postnotiser är {code}. Koden gäller i 15 minuter.")
+                digest = hmac.new(SESSION.encode(), (address + ":" + code).encode(), "sha256").hexdigest()
+                draft["emailChallenge"] = {"address": address, "created": now, "digest": digest, "tries": 0}
+            elif action == "email-confirm":
+                code = str(payload.get("code", ""))
+                if not challenge or now - challenge["created"] >= 900 or challenge["tries"] >= 5:
+                    raise ValueError("Koden har gått ut. Begär en ny kod.")
+                address = challenge["address"]
+                digest = hmac.new(SESSION.encode(), (address + ":" + code).encode(), "sha256").hexdigest()
+                if not secrets.compare_digest(digest, challenge["digest"]):
+                    draft["emailChallenge"] = {**challenge, "tries": challenge["tries"] + 1}
+                    write_state(draft)
+                    self.state = draft
+                    self.rules_revision += 1
+                    raise ValueError("Koden stämmer inte.")
+                draft.update(email=address, mailStatus="E-post är verifierad.")
+                draft.pop("emailChallenge", None)
+            else:
+                draft.update(email="", mailStatus="E-postnotiser är avstängda.")
+                draft.pop("emailChallenge", None)
+            write_state(draft)
+            self.state = draft
+            self.rules_revision += 1
+            self.wake.set()
 
     def configure(self, action, payload):
         with self.lock:
@@ -471,20 +632,22 @@ class Watcher:
                 raise ValueError("En kontroll pågår. Försök igen om en stund.")
             draft = deepcopy(self.state)
             now = int(time.time())
-            if action in ("save", "start"):
+            if action in ("save", "start", "extend"):
                 draft.update(validated(payload))
                 if PUBLIC_ORIGIN:
-                    sources, smtp = available(read_settings())
-                    if draft["email"] and (not smtp or not RECIPIENT or draft["email"].casefold() != RECIPIENT.casefold()):
-                        raise ValueError("Ange e-postadressen som fick inbjudan till bevakningen.")
-                    if action == "start" and not set(draft["sources"]).intersection(sources):
+                    draft["email"] = self.state["email"]
+                    connected = available(read_settings())[0]
+                    draft["sources"] = [source for source in draft["sources"] if source in connected]
+                    if action in ("start", "extend") and not draft["sources"]:
                         raise ValueError("Välj minst en ansluten annonskälla.")
-                if (action == "start" or draft["active"]) and (
+                if (action in ("start", "extend") or draft["active"]) and (
                     not rules_from(draft["rules"]) or not draft["sources"]
                 ):
                     raise ValueError("Ange minst ett sökord och välj minst en källa.")
-            if action == "start":
-                if not draft["end"] or draft["end"] <= now:
+            if action in ("start", "extend"):
+                if action == "extend" or not draft["end"] or draft["end"] <= now:
+                    if DATABASE_EXPIRES and now + DURATION >= DATABASE_EXPIRES:
+                        raise ValueError("Databasen löper ut före periodens slut. Kontakta den som driftar bevakningen.")
                     draft["start"], draft["end"] = now, now + DURATION
                 draft.update(active=True, next=now, paused=False)
             if action == "stop":
@@ -532,26 +695,43 @@ class Watcher:
                 except (ValueError, TypeError, AttributeError, OSError):
                     connected, smtp = [], False
                 chosen = [source for source in draft["sources"] if source in connected]
+                if PUBLIC_ORIGIN and not chosen:
+                    chosen = connected
                 mail_ready = not draft["email"] or smtp
-                if PUBLIC_ORIGIN and draft["email"]:
-                    mail_ready = smtp and bool(RECIPIENT) and draft["email"].casefold() == RECIPIENT.casefold()
-                if chosen and mail_ready:
+                fits = draft["end"] > now or not DATABASE_EXPIRES or now + DURATION < DATABASE_EXPIRES
+                if chosen and mail_ready and fits:
                     if draft["end"] <= now:
                         draft.update(start=now, end=now + DURATION)
-                    draft.update(active=True, next=now)
+                    draft.update(active=True, next=now, sources=chosen)
             write_state(draft)
             self.state = draft
             self.rules_revision += 1
             self.wake.set()
 
     def loop(self):
+        if not self.state["active"] and not self.state["lastSuccess"].get(SWE):
+            try:
+                _, details = sweclockers_items()
+                with self.lock:
+                    draft = deepcopy(self.state)
+                    draft["lastSuccess"][SWE] = int(time.time())
+                    draft["status"][SWE] = details + " · källan svarar"
+                    write_state(draft)
+                    self.state = draft
+            except Exception as error:
+                with self.lock:
+                    self.state["status"][SWE] = "Kontrollen misslyckades. " + describe_error(error)
         while True:
             self.wake.clear()
             now = int(time.time())
             with self.lock:
                 if self.state["active"] and self.state["end"] <= now:
-                    self.state.update(active=False, next=0)
-                    write_state(self.state)
+                    expired = {**self.state, "active": False, "next": 0}
+                    try:
+                        write_state(expired)
+                    except Exception:
+                        logging.exception("Kunde inte spara avslutad bevakning")
+                    self.state = expired
                 run = self.state["active"] and self.state["next"] <= now
                 if run:
                     self.busy = True
@@ -586,25 +766,36 @@ class Watcher:
             draft["status"] = dict.fromkeys(draft["sources"], "Kunde inte läsa anslutningar.json.")
             return
         draft["status"] = {}
+        connected, _ = available(settings)
+        last_success = draft.setdefault("lastSuccess", {})
         for source in draft["sources"]:
             try:
+                if source not in connected:
+                    raise RuntimeError("Källan behöver anslutas.")
                 if source == "Tradera":
                     hits, status = tradera_items(draft, settings, rules)
+                elif source == SWE:
+                    hits, status = sweclockers_items()
                 else:
                     hits, status = mail_items(source, draft, settings, rules)
-                draft["status"][source] = status
+                count = 0
                 for hit in hits:
-                    term = match_rule(hit["title"], rules)
+                    term, found_in = match_listing(hit, rules)
+                    count += bool(term)
                     if term and hit["id"] not in draft["history"]:
-                        draft["history"][hit["id"]] = {**hit, "match": term, "sent": False}
+                        hit.pop("description", None)
+                        draft["history"][hit["id"]] = {**hit, "match": term, "matchField": found_in, "sent": False}
+                last_success[source] = int(time.time())
+                draft["status"][source] = f"{status} · {count} matchningar"
             except Exception as error:
-                draft["status"][source] = describe_error(error)
+                draft["status"][source] = "Kontrollen misslyckades. " + describe_error(error)
         return settings
 
     def deliver(self, draft, settings):
         rules = rules_from(draft["rules"])
         pending = [hit for hit in draft["history"].values() if not hit["sent"]
-                   and hit["source"] in draft["sources"] and match_rule(hit["title"], rules)][:20]
+                   and hit["source"] in draft["sources"]
+                   and (match_rule(hit["title"], rules) or any(hit.get("match") in row for row in rules))][:20]
         # Persist the outbox before attempting delivery so a failed scan can be retried.
         write_state(draft)
         if not draft["email"]:
@@ -639,7 +830,7 @@ def demo(payload):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send(self, value, status=200, content_type="application/json; charset=utf-8", cookie=None):
+    def send(self, value, status=200, content_type="application/json; charset=utf-8", cookie=None, filename=None):
         payload = value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -648,6 +839,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Robots-Tag", "noindex, nofollow, noarchive")
+        if filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         if cookie:
             self.send_header("Set-Cookie", cookie)
         self.end_headers()
@@ -684,7 +878,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.send({"error": "Kunde inte läsa serverns anslutningar."}, 503)
                 return
             self.send({**self.server.watcher.snapshot(), "available": sources, "mailReady": smtp,
-                       "hosted": bool(PUBLIC_ORIGIN)})
+                       "hosted": bool(PUBLIC_ORIGIN), "alwaysOn": HOST_ALWAYS_ON,
+                       "databaseExpires": DATABASE_EXPIRES})
+        elif self.path == "/api/export":
+            if not self.authorized():
+                self.send({"error": "Öppna hela inbjudningslänken först."}, 401)
+                return
+            hits = self.server.watcher.export_hits()
+            self.send({ "exportedAt": int(time.time()), "hits": hits }, filename="annonsbevakning.json")
+        elif self.path == "/robots.txt":
+            self.send(b"User-agent: *\nDisallow: /\n", content_type="text/plain; charset=utf-8")
         elif self.path == "/healthz":
             self.send({"ok": True})
         elif self.path == "/api/connections" and not PUBLIC_ORIGIN:
@@ -703,7 +906,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if not 0 < length < 15_000:
+            if not 0 < length < 1_000_000:
                 raise ValueError("Ogiltigt formulär.")
             payload = json.loads(self.rfile.read(length))
             action = self.path.removeprefix("/api/")
@@ -715,10 +918,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(key, str) or not secrets.compare_digest(key.encode(), INVITE_KEY.encode()):
                     self.send({"error": "Länken är ogiltig. Öppna hela inbjudningslänken igen."}, 401)
                     return
-                self.send({"unlocked": True}, cookie=f"__Host-bevakning={SESSION}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=1209600")
+                self.send({"unlocked": True}, cookie=f"__Host-bevakning={SESSION}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={DURATION}")
             elif not self.authorized():
                 self.send({"error": "Öppna först inbjudningslänken."}, 401)
-            elif action == "demo":
+            elif action == "demo" and not PUBLIC_ORIGIN:
                 self.send({"history": demo(payload)})
             elif action == "connections" and not PUBLIC_ORIGIN:
                 with self.server.watcher.lock:
@@ -731,7 +934,10 @@ class Handler(BaseHTTPRequestHandler):
                 send_mail(read_settings(), destination,
                           "Annonsbevakaren · testmejl", "Det här är ett test av annonsbevakningen.")
                 self.send({"message": "Testmejlet accepterades av e-postservern."})
-            elif action in {"save", "start", "stop"}:
+            elif action in {"email-request", "email-confirm", "email-disable"} and PUBLIC_ORIGIN:
+                self.server.watcher.update_email(action, payload)
+                self.send(self.server.watcher.snapshot())
+            elif action in {"save", "start", "stop", "extend"}:
                 self.server.watcher.configure(action, payload)
                 self.send(self.server.watcher.snapshot())
             elif action in {"add", "remove", "edit"}:

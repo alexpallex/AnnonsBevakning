@@ -3,32 +3,35 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
 <meta name="watch-token" content="__CSRF__">
 <title>AnnonsBevakning</title>
 <style>
-:root{color-scheme:light;--text:#17202c;--muted:#505c6e;--accent:#204bb0;--border:#b8c2d0}
+:root{color-scheme:dark;--text:#e5e9f1;--muted:#a3afbf;--accent:#98b8ff;--border:#394658;--panel:#1b2431;--field:#121922}
 *{box-sizing:border-box}
-body{margin:0;background:#fff;color:var(--text);font:1rem/1.5 system-ui,sans-serif}
-main{width:min(100% - 36px,38rem);margin:clamp(2rem,7vh,4.5rem) auto 3rem}
+body{margin:0;background:#0f151e;color:var(--text);font:1rem/1.5 system-ui,sans-serif}
+main{width:min(100% - 36px,44rem);margin:clamp(1.5rem,5vh,3rem) auto 3rem}
 h1,h2,h3,p{margin:0}h1{font-size:clamp(2rem,7vw,2.7rem);line-height:1.12;letter-spacing:-.05em}
 h2{font-size:1.15rem}h3{font-size:1rem}p,small{margin-top:.4rem}small,.muted{color:var(--muted)}
-section,details{margin-top:1.3rem;padding-top:1rem;border-top:1px solid #dce1ea}
+section,details{margin-top:1.05rem;padding:1rem 1.15rem;border:1px solid var(--border);border-radius:.7rem;background:var(--panel)}
 summary{cursor:pointer;font-weight:650}summary:focus-visible,button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #4774d7;outline-offset:3px}
 label:not(.check){display:block;font-weight:650}small{display:block;font-weight:400;font-size:.88rem}
-input:not([type=checkbox]),textarea{width:100%;margin-top:.25rem;padding:.54rem .63rem;font:inherit;color:var(--text);background:#fff;border:1px solid var(--border);border-radius:.37rem}
+input:not([type=checkbox]),textarea{width:100%;margin-top:.25rem;padding:.54rem .63rem;font:inherit;color:var(--text);background:var(--field);border:1px solid var(--border);border-radius:.37rem}
 textarea{resize:vertical}form{margin-top:1rem}.pairs{display:grid;grid-template-columns:1fr 1fr;gap:.55rem .7rem}
 .term-row{display:flex;gap:.6rem;justify-content:space-between;align-items:baseline;overflow-wrap:anywhere}
 .term-actions{display:flex;gap:.55rem;flex-shrink:0}
 .actions{display:flex;flex-wrap:wrap;gap:.5rem .85rem;align-items:center;margin-top:1rem}
 button{font:650 .96rem/1.35 system-ui,sans-serif;cursor:pointer}
-.primary{border:1px solid transparent;border-radius:.42rem;padding:.65rem .9rem;background:var(--accent);color:#fff}
-.primary:hover{background:#173988}
+.primary{border:1px solid transparent;border-radius:.42rem;padding:.65rem .9rem;background:var(--accent);color:#122040}
+.primary:hover{background:#b4ccff}
 .secondary{padding:.2rem 0;border:0;background:transparent;color:var(--accent);text-decoration:underline;text-underline-offset:.18em}
 a{color:var(--accent);text-underline-offset:.15em}
 button:disabled{opacity:.52;cursor:default}
 fieldset{border:0;padding:0;margin:.7rem 0 0}legend{padding:0;font-weight:650}
 .check{display:block;margin:.25rem 0;font-size:.95rem}.check input{accent-color:var(--accent);margin-right:.5rem}
-#feedback{margin-top:1rem}.error{color:#8e2632}
+#feedback{margin-top:1rem}.error{color:#ffc7c6}
+#hosting-note{color:#f5cf9f}
+#results{padding-left:0;list-style:none}#results li{padding:.6rem 0;border-top:1px solid var(--border)}
 ul{padding-left:1.25rem;margin:.5rem 0 0}li{margin:.35rem 0;overflow-wrap:anywhere}
 .connection-fields{display:grid;gap:.75rem;margin:.7rem 0}
 #email-row{margin-top:.7rem}
@@ -39,11 +42,12 @@ ul{padding-left:1.25rem;margin:.5rem 0 0}li{margin:.35rem 0;overflow-wrap:anywhe
 <body>
 <main>
 <h1>AnnonsBevakning</h1>
-<p class="muted" id="intro">Söker var 15:e minut i 14 dagar. Du kan stänga webbläsaren medan bevakningen kör.</p>
+<p class="muted" id="intro">Lägg till prylar i listan. Bevakningen kontrollerar anslutna källor var 15:e minut i 28 dagar.</p>
+<p id="hosting-note" hidden>Servern kör på gratisnivån och kan gå i vila när sidan är stängd.</p>
 <p id="feedback" role="status" aria-live="polite">Öppnar bevakningen…</p>
 <form id="term-form" hidden>
 <label for="term">Sökord att bevaka</label>
-<textarea id="term" rows="2" required maxlength="900" aria-describedby="term-help"></textarea>
+<textarea id="term" rows="2" required aria-describedby="term-help"></textarea>
 <small id="term-help">Tryck Enter för att lägga till. Klistra in flera sökord med ett per rad.</small>
 <div class="actions">
 <button type="submit" class="primary" id="add">Lägg till i bevakningen</button>
@@ -53,7 +57,7 @@ ul{padding-left:1.25rem;margin:.5rem 0 0}li{margin:.35rem 0;overflow-wrap:anywhe
 </form>
 <form id="watch" hidden>
 <details id="filter">
-<summary>Filter och mejl</summary>
+<summary>Filter</summary>
 <div class="pairs">
 <label>Postnummer (Tradera)<input name="zip" placeholder="136 40" inputmode="numeric" pattern="[0-9 ]{3,9}" maxlength="9"></label>
 <label>Maxpris i kr (Tradera)<input name="maxPrice" inputmode="numeric" pattern="[0-9]{1,7}" maxlength="7"></label>
@@ -72,19 +76,35 @@ ul{padding-left:1.25rem;margin:.5rem 0 0}li{margin:.35rem 0;overflow-wrap:anywhe
 <small id="setupHint"></small>
 </form>
 <section id="running" hidden aria-labelledby="heading">
-<h2 id="heading">Bevakningen är igång</h2>
+<h2 id="heading">Bevakning</h2>
 <p id="runningText"></p><p class="muted" id="checked"></p>
-<div class="actions"><button type="button" class="secondary" id="stop">Stoppa bevakning</button></div>
+<div class="actions" id="running-actions"><button type="button" class="secondary" id="stop">Stoppa bevakning</button>
+<button type="button" class="secondary" id="extend">Förnya till 28 dagar</button></div>
 </section>
 <section id="hits" hidden aria-labelledby="hitsHeading">
 <h2 id="hitsHeading">Möjliga träffar</h2>
 <p class="muted" id="hitNote">Inga träffar än.</p>
 <ul id="results"></ul>
+<p id="export-row" hidden><a href="/api/export" download>Hämta träffhistoriken</a></p>
 </section>
 <details id="sources" hidden>
-<summary>Källstatus och fler sajter</summary>
+<summary>Källstatus</summary>
 <ul id="source-status"></ul>
-<p>Extra att kolla själv. <a href="https://www.sweclockers.com/marknad/kategori/ljud" target="_blank" rel="noopener noreferrer">SweClockers Ljud</a> för headset och <a href="https://www.vinted.se/" target="_blank" rel="noopener noreferrer">Vinted</a> för oöppnade skönhetsprodukter.</p>
+</details>
+<details id="notifications" hidden>
+<summary>E-postnotiser</summary>
+<p class="muted" id="notice-settings"></p>
+<form id="request-email">
+<label for="notify-address">E-postadress</label><input id="notify-address" type="email" required autocomplete="email" maxlength="254">
+<div class="actions"><button type="submit" class="primary">Skicka verifieringskod</button></div>
+</form>
+<form id="confirm-email" hidden>
+<label for="notify-code">Verifieringskod från e-post</label>
+<input id="notify-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+<div class="actions"><button type="submit" class="primary">Verifiera e-postadress</button></div>
+</form>
+<div class="actions"><button type="button" class="secondary" id="disable-email" hidden>Stäng av e-postnotiser</button></div>
+<p id="notice-feedback" role="status" aria-live="polite"></p>
 </details>
 <details id="settings" hidden>
 <summary>Anslutningar</summary>
@@ -109,7 +129,7 @@ const stop = document.querySelector('#stop');
 const add = document.querySelector('#add');
 const cancelEdit = document.querySelector('#cancel-edit');
 const sourceChoice = document.querySelector('#source-choice');
-const feeds = ['Tradera', 'Blocket', 'Facebook Marketplace'];
+const feeds = ['Tradera', 'Blocket', 'Facebook Marketplace', 'SweClockers Marknad'];
 const inputs = {};
 let acting = false;
 let state = null;
@@ -251,7 +271,7 @@ function updateStart() {
   hint.textContent = !state.available.length ? (state.hosted
     ? 'Listan sparas. Bevakningen kan starta när en källa har anslutits på servern.'
     : 'Öppna Anslutningar och lägg till en källa för automatisk bevakning.')
-    : !selected().length ? 'Välj en ansluten källa under Filter och mejl.' : '';
+    : !selected().length ? 'Välj en ansluten källa under Filter.' : '';
 }
 
 function render(next, load = false) {
@@ -259,21 +279,29 @@ function render(next, load = false) {
   if (load) {
     area = state.area || '';
     for (const key of ['zip', 'maxPrice', 'email']) form.elements[key].value = state[key] || '';
-    for (const source of feeds) inputs[source].checkbox.checked = state.sources.includes(source);
+    const savedSources = state.sources.filter(source => state.available.includes(source));
+    for (const source of feeds) {
+      inputs[source].checkbox.checked = (state.hosted && !savedSources.length ? state.available : savedSources).includes(source);
+    }
     if (state.hosted) {
       document.querySelector('#filter').open = true;
-      document.querySelector('#email-note').textContent = 'Valfritt när mejl är anslutet. Träffarna visas här.';
     }
   }
   termForm.hidden = false;
   renderRules(state.rules);
   form.hidden = state.active;
-  running.hidden = !state.active;
+  running.hidden = false;
+  document.querySelector('#heading').textContent = state.active ? 'Bevakningen är aktiv' : 'Bevakningen är pausad';
+  document.querySelector('#running-actions').hidden = !state.active;
+  document.querySelector('#extend').disabled = acting || state.busy;
   stop.disabled = acting || state.busy;
   document.querySelector('#hits').hidden = false;
   document.querySelector('#sources').hidden = false;
   document.querySelector('#settings').hidden = state.hosted;
-  document.querySelector('#email-row').hidden = state.hosted && !state.mailReady;
+  document.querySelector('#email-row').hidden = state.hosted;
+  document.querySelector('#email-note').hidden = state.hosted;
+  document.querySelector('#hosting-note').hidden = !state.hosted || state.alwaysOn;
+  renderEmail();
   for (const source of feeds) {
     const ready = state.available.includes(source);
     inputs[source].checkbox.disabled = !ready;
@@ -282,24 +310,29 @@ function render(next, load = false) {
   const summary = document.querySelector('#source-status');
   summary.replaceChildren(...feeds.map(source => {
     const ready = state.available.includes(source);
-    const check = state.active && !state.sources.includes(source) ? 'Avstängd'
-      : state.status[source] || (source === 'Tradera' ? 'Söker direkt' : 'Läser bevakningsmejl');
-    return el('li', source + ' · ' + (ready ? check : 'Använd sajtens egen bevakning eller anslut källan'));
+    const check = state.status[source] || 'Väntar på första lyckade kontrollen';
+    const success = state.lastSuccess?.[source];
+    return el('li', source + ' · ' + (ready ? check : 'Ej ansluten') +
+      (success ? ' · Senast lyckad ' + date(success) : ''));
   }));
-  const runText = state.end ? 'Bevakar till ' + date(state.end) + '. ' : '';
-  document.querySelector('#runningText').textContent = runText + (state.hosted
-    ? 'Du kan stänga sidan.' : 'Du kan stänga fliken. Låt datorn vara på och vaken.');
+  const left = Math.max(0, state.end - Date.now() / 1000);
+  const remaining = Math.floor(left / 86400) + ' dagar och ' + Math.floor(left % 86400 / 3600) + ' timmar kvar.';
+  document.querySelector('#runningText').textContent = state.active
+    ? 'Slutar ' + date(state.end) + '. ' + remaining
+    : state.end && !left ? 'Bevakningsperioden är avslutad.' : 'Lägg till ett sökord eller starta bevakningen.';
   const checked = state.busy ? 'Kontroll pågår.' : state.last ? 'Senast kontrollerat ' + date(state.last) + '.' : 'Första kontrollen startar strax.';
   const nextCheck = state.next && !state.busy ? 'Nästa kontroll ' + date(state.next) + '.' : '';
-  document.querySelector('#checked').textContent = [checked, nextCheck, state.mailStatus].filter(Boolean).join(' ');
+  document.querySelector('#checked').textContent = [state.active || state.last ? checked : '', nextCheck].filter(Boolean).join(' ');
   document.querySelector('#hitNote').textContent = state.hits ? state.hits + ' sparade träffar.' : 'Inga träffar än.';
   document.querySelector('#results').replaceChildren(...state.recent.map(hit => {
     const row = el('li');
     row.append(link(hit.title, hit.url), el('small', [hit.source, hit.location,
-      hit.price == null ? '' : hit.price + ' kr', date(hit.time),
-      hit.match ? 'Matchade: ' + hit.match : ''].filter(Boolean).join(' · ')));
+      hit.price == null ? '' : hit.price + ' kr', 'Hittad ' + date(hit.time),
+      hit.published ? 'Publicerad ' + date(hit.published) : '',
+      hit.match ? 'Matchade: ' + hit.match + (hit.matchField === 'beskrivning' ? ' (beskrivning)' : '') : ''].filter(Boolean).join(' · ')));
     return row;
   }));
+  document.querySelector('#export-row').hidden = !state.hits;
   updateStart();
 }
 
@@ -348,6 +381,30 @@ const connections = {
 const connectionForm = document.querySelector('#connections');
 const connectionNote = document.querySelector('#connectionNote');
 const connectionFields = document.querySelector('#connection-fields');
+
+function renderEmail() {
+  document.querySelector('#notifications').hidden = !state.hosted;
+  document.querySelector('#request-email').hidden = !state.mailReady;
+  document.querySelector('#confirm-email').hidden = !state.mailReady || !state.emailPending;
+  document.querySelector('#disable-email').hidden = !state.email && !state.emailPending;
+  document.querySelector('#notice-settings').textContent = !state.mailReady ? 'Utskicken är ännu inte anslutna.'
+    : state.emailPending ? 'Kod skickad till ' + state.emailPending + '.'
+    : state.email ? state.email + ' · ' + (state.mailStatus || 'E-postnotiser är aktiva.')
+    : 'Ange din adress och verifiera den för att få notiser.';
+}
+
+async function emailAction(action, data = {}) {
+  const notice = document.querySelector('#notice-feedback');
+  if (acting) return;
+  acting = true;
+  try {
+    render({...state, ...await request(action, data)});
+    notice.textContent = action === 'email-confirm' ? 'E-postadressen är verifierad.' :
+      action === 'email-disable' ? 'E-postnotiser är avstängda.' : '';
+  } catch (error) {
+    notice.textContent = error.message;
+  } finally { acting = false; updateStart(); stop.disabled = state.busy; document.querySelector('#extend').disabled = state.busy; }
+}
 
 function renderConnections(data) {
   connectionFields.replaceChildren(...Object.entries(connections).map(([group, [title, help, fields]]) => {
@@ -419,6 +476,16 @@ termInput.addEventListener('keydown', event => {
   }
 });
 stop.addEventListener('click', () => action('stop'));
+document.querySelector('#extend').addEventListener('click', () => action('extend'));
+document.querySelector('#request-email').addEventListener('submit', event => {
+  event.preventDefault();
+  emailAction('email-request', {email: document.querySelector('#notify-address').value});
+});
+document.querySelector('#confirm-email').addEventListener('submit', event => {
+  event.preventDefault();
+  emailAction('email-confirm', {code: document.querySelector('#notify-code').value});
+});
+document.querySelector('#disable-email').addEventListener('click', () => emailAction('email-disable'));
 async function initialize() {
   try {
     const key = location.hash.slice(1);
