@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Begagnatsök</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#17233a;font:1rem/1.5 system-ui,sans-serif}
+main{width:min(43rem,calc(100% - 2rem));margin:clamp(2rem,10vh,6rem) auto}
+h1{font-size:clamp(2rem,7vw,3rem);line-height:1.04;letter-spacing:-.05em;margin:0 0 .65rem}
+p{margin:.5rem 0;color:#526174}.panel{margin-top:1.5rem;border:1px solid #d5dfec;background:#fff;border-radius:1rem;padding:clamp(1rem,4vw,1.6rem)}
+label{display:block;font-weight:650}input[type=search]{display:block;width:100%;margin:.35rem 0 1rem;padding:.7rem;border:1px solid #8e9eb6;border-radius:.45rem;color:inherit;font:inherit}
+.actions{display:flex;flex-wrap:wrap;gap:.55rem}button{font:650 .96rem/1.35 system-ui,sans-serif;border:1px solid #aebdd4;border-radius:.45rem;padding:.65rem .82rem;background:#fff;color:#194688;cursor:pointer}
+button:hover{background:#e8f0fd}button.primary{background:#194688;border-color:#194688;color:#fff}button.primary:hover{background:#123568}
+:focus-visible{outline:3px solid #3476cf;outline-offset:3px}a{color:#194688;text-underline-offset:.18em}
+details{margin-top:1.4rem}summary{cursor:pointer;font-weight:650}li{margin:.35rem 0}
+#feedback:empty{display:none}.secondary-form{margin-top:1rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Begagnatsök</h1>
+<p>Skriv in märket eller modellen en gång. Öppna sökningen på Blocket, Tradera eller Facebook Marketplace.</p>
+<div class="panel">
+<form id="search" method="get" action="https://www.blocket.se/recommerce/forsale/search" target="_blank" rel="noopener noreferrer">
+<label for="item">Vad letar du efter?</label>
+<input id="item" type="search" name="q" required maxlength="160" placeholder="Till exempel Arctis Nova 7" enterkeyhint="search">
+<div class="actions">
+<button type="submit" class="primary">Sök på Blocket</button>
+<button type="submit" formaction="https://www.tradera.com/search">Sök på Tradera</button>
+<button type="button" id="facebook" hidden>Facebook Marketplace</button>
+</div>
+</form>
+<form id="marketplace" class="secondary-form" method="get" action="https://www.facebook.com/marketplace/search/" target="_blank" rel="noopener noreferrer">
+<label for="market-item">Sökord för Facebook Marketplace</label>
+<input id="market-item" type="search" name="query" required maxlength="160" placeholder="Till exempel Arctis Nova 7">
+<button type="submit">Sök på Facebook Marketplace</button>
+</form>
+<p id="feedback" aria-live="polite"></p>
+</div>
+<details>
+<summary>Spara sökning och få notiser</summary>
+<p>Välj område och eventuellt maxpris på sajten där du söker.</p>
+<ul>
+<li><strong>Blocket</strong> · Välj <em>Bevaka</em> och slå på push.</li>
+<li><strong>Tradera</strong> · Tryck på <em>Spara sökning</em>.</li>
+<li><strong>Facebook Marketplace</strong> · Välj <em>Meddela mig</em> om alternativet visas. Facebook kan be dig logga in.</li>
+</ul>
+</details>
+</main>
+<script>
+const input = document.querySelector('#item');
+const facebook = document.querySelector('#facebook');
+const marketplace = document.querySelector('#marketplace');
+const marketItem = document.querySelector('#market-item');
+const feedback = document.querySelector('#feedback');
+
+facebook.addEventListener('click', () => {
+  const item = input.value.trim();
+  if (!item) {
+    input.focus();
+    feedback.textContent = 'Skriv vad du letar efter först.';
+    return;
+  }
+  marketItem.value = item;
+  marketplace.requestSubmit();
+});
+facebook.hidden = false;
+marketplace.hidden = true;
+
+document.querySelector('#search').addEventListener('submit', event => {
+  input.value = input.value.trim();
+  if (!input.value) {
+    event.preventDefault();
+    input.reportValidity();
+  }
+});
+input.addEventListener('input', () => { feedback.textContent = ''; });
+</script>
+</body>
+</html>
