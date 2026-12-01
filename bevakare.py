@@ -214,19 +214,40 @@ def manual_options(payload):
     return {"sources": sources, "templates": templates}
 
 
-def model_words(value):
-    parts = " ".join(part for token in words(value) for part in re.findall(r"[a-z]+|[0-9]+", token))
+def query_words(value):
+    tokens = []
+    for raw in re.findall(r"[^\W_]+", value):
+        marked = re.sub(r"[xX]{2,}|(?<=\d)[xX](?![A-Za-z])|X(?=\d)|(?<=[^\W_])X(?=[^\W_])",
+                        lambda match: "?" * len(match[0]), raw)
+        if raw == "X" or any(letter.islower() for letter in raw):
+            marked = marked.replace("X", "?")
+        token = "".join(section if section.startswith("?") else "".join(words(section))
+                        for section in re.split(r"(\?+)", marked))
+        if token:
+            tokens.append(token)
+    return tokens
+
+
+def model_words(value, patterns=False):
+    tokens = query_words(value) if patterns else words(value)
+    parts = " ".join(part for token in tokens
+                     for part in ([token] if "?" in token else re.findall(r"[a-z]+|[0-9]+", token)))
     parts = re.sub(r"\bplay\s*station\b", "ps", parts)
     parts = re.sub(r"\bgeforce (?=[2345][0-9]{3}\b)", "rtx ", parts)
     return parts.split()
 
 
+def wildcard_matches(candidate, pattern):
+    return re.fullmatch(re.escape(pattern).replace(r"\?", "[a-z0-9]"), candidate) is not None
+
+
 def matches(title, phrase):
-    subject, expected = model_words(title), model_words(phrase)
+    subject, expected = model_words(title), model_words(phrase, patterns=True)
     if not subject or not expected:
         return False
 
     expected_compact = "".join(expected)
+    has_wildcards = "?" in expected_compact
     expected_numbers = [token for token in expected if token.isdecimal()]
     for start in range(len(subject)):
         joined = ""
@@ -235,7 +256,9 @@ def matches(title, phrase):
             joined += token
             if token.isdecimal():
                 numbers.append(token)
-            if joined == expected_compact and numbers == expected_numbers:
+            if (joined == expected_compact and numbers == expected_numbers
+                    or has_wildcards and all(number in numbers for number in expected_numbers)
+                    and wildcard_matches(joined, expected_compact)):
                 return True
             if len(joined) >= len(expected_compact):
                 break
@@ -248,7 +271,23 @@ def matches(title, phrase):
             remaining.remove(token)
         else:
             missing.append(token)
-    for token in missing:
+    for token in sorted(missing, key=lambda token: token.count("?") or float("inf")):
+        if "?" in token:
+            matched = False
+            for start in range(len(remaining)):
+                joined = ""
+                for end, candidate in enumerate(remaining[start:], start):
+                    joined += candidate
+                    if len(joined) >= len(token):
+                        if wildcard_matches(joined, token):
+                            del remaining[start:end + 1]
+                            matched = True
+                        break
+                if matched:
+                    break
+            if not matched:
+                return False
+            continue
         if not token.isalpha() or len(token) < 5:
             return False
         position = next((i for i, candidate in enumerate(remaining)
@@ -276,8 +315,10 @@ def match_listing(hit, rules):
     title_numbers = {word for word in model_words(hit["title"]) if word.isdecimal()}
     for line in rules:
         for phrase in line:
-            numbers = {word for word in model_words(phrase) if word.isdecimal()}
-            if numbers and title_numbers - numbers:
+            numbers = {word for word in model_words(phrase, patterns=True)
+                       if word.isdecimal() or re.fullmatch(r"[0-9]+\?+", word)}
+            if numbers and any(not any(wildcard_matches(title_number, pattern) for pattern in numbers)
+                               for title_number in title_numbers):
                 continue
             if matches(description, phrase):
                 return phrase, "beskrivning"
@@ -370,11 +411,11 @@ def tradera_items(config, settings, rules):
     queries = {}
     for line in rules:
         # OR gives the local similarity filter a chance to see spelling variants.
-        query = " ".join(dict.fromkeys(word for term in line
-                                      for word in re.findall(r"[^\W_]+", term.lower())
-                                      if len(word) >= 2))
+        query = " ".join(dict.fromkeys(word for term in line for word in query_words(term)
+                                      if len(word) >= 2 and "?" not in word))
         if not query:
-            query = line[0]
+            anchors = re.findall(r"[a-z0-9]{2,}", " ".join(query_words(line[0])))
+            query = max(anchors, key=len, default=line[0])
         alternates = []
         for term in line:
             tokens = model_words(term)
@@ -495,9 +536,9 @@ def mail_items(source, config, settings, rules):
     if not folder or not all(account.get(key) for key in ("host", "user", "password")):
         return [], "Anslut en bevakningsmapp. Använd sajtens egna notiser tills dess."
     if folder == account.get("blocket_folder") == account.get("facebook_folder"):
-        return [], "Ange olika bevakningsmappar för Blocket och Facebook."
+        raise RuntimeError("Ange olika bevakningsmappar för Blocket och Facebook.")
     if not re.fullmatch(r"[A-Za-z0-9_ /\.-]{1,100}", folder):
-        return [], "Använd ett enkelt IMAP-mappnamn med bokstäver A–Z."
+        raise RuntimeError("Använd ett enkelt IMAP-mappnamn med bokstäver A–Z.")
     start = datetime.fromtimestamp(config["start"])
     months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
     since = f"{start.day}-{months[start.month - 1]}-{start.year}"
@@ -680,9 +721,14 @@ class Watcher:
         groups = rules_by_term if per_term else {"": rules}
         options = manual_options(payload)
         settings = read_settings()
+        connected, _ = available(settings)
         direct = {SWE: sweclockers_items}
-        if "Tradera" in available(settings)[0] and "Tradera" not in options["templates"]:
+        if "Tradera" in connected and "Tradera" not in options["templates"]:
             direct["Tradera"] = lambda: tradera_items({"zip": "", "maxPrice": ""}, settings, rules)
+        mail_config = {"start": int(time.time()) - DURATION, "area": ""}
+        for source in ("Blocket", "Facebook Marketplace"):
+            if source in connected:
+                direct[source] = lambda source=source: mail_items(source, mail_config, settings, rules)
         results = {}
         for source, fetch_items in direct.items():
             if not rules or source not in options["sources"]:
@@ -697,7 +743,7 @@ class Watcher:
                         if match:
                             hit = {key: value for key, value in item.items() if key != "description"}
                             hits.append({**hit, "match": match, "matchField": field})
-                    by_term[query] = hits
+                    by_term[query] = list({hit["url"]: hit for hit in hits}.values())
                 matches = {"byTerm": by_term} if per_term else {"hits": by_term[""]}
                 results[source] = {**matches, "detail": detail, "error": ""}
             except Exception as error:

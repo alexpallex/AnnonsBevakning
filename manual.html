@@ -39,6 +39,8 @@ a{color:var(--accent);text-underline-offset:.2em}
 .term-list{list-style:none;padding:0;margin:.65rem 0 1rem}
 .term-list li{display:flex;align-items:center;justify-content:space-between;gap:.45rem 1rem;flex-wrap:wrap;border-top:1px solid var(--line);padding:.5rem 0;overflow-wrap:anywhere}
 .term-list button{font-size:.875rem;padding:.3rem .6rem}
+.term-list .term-select{text-align:left;color:var(--accent);border-color:transparent;overflow-wrap:anywhere;max-width:100%}
+.term-select[aria-pressed=true]{background:#243c36;border-color:#427767}
 .quick-results{list-style:none;padding:0;margin:.8rem 0 0}
 .quick-results > li{padding:.75rem 0;border-top:1px solid var(--line)}
 .source-result p{margin:.35rem 0}
@@ -48,7 +50,6 @@ a{color:var(--accent);text-underline-offset:.2em}
   h1,#feedback{grid-column:1 / -1}
 }
 #term-form,#new-list{margin-top:1rem}
-#configuration{margin-top:1rem}
 .error{color:#ffb5a7}
 [hidden]{display:none!important}
 </style>
@@ -70,7 +71,8 @@ a{color:var(--accent);text-underline-offset:.2em}
   </details>
   <form id="term-form">
     <label for="term">Nytt sökord</label>
-    <textarea id="term" rows="1" spellcheck="false" required></textarea>
+    <textarea id="term" rows="1" spellcheck="false" required aria-describedby="wildcard-help"></textarea>
+    <p class="muted" id="wildcard-help"><small>X kan stå för en saknad bokstav eller siffra, till exempel RTX 50xx.</small></p>
     <div class="actions">
       <button type="submit" class="primary" id="add">Lägg till i listan</button>
       <button type="button" id="cancel" hidden>Avbryt ändring</button>
@@ -80,43 +82,30 @@ a{color:var(--accent);text-underline-offset:.2em}
   <ul id="saved-terms" class="term-list"></ul>
   <button type="button" id="search-all" hidden>Sök nu</button>
   <button type="button" id="import" hidden>Importera tidigare osparade sökord</button>
-  <details id="configuration">
-    <summary>Sajter och filter</summary>
-    <fieldset>
-      <legend>Sajter</legend>
-      <div class="choices" id="choices"></div>
-    </fieldset>
-    <p class="muted">För plats eller pris, ställ in filtren på sajten och klistra in adressen till sökresultaten. Länken används för alla sökord.</p>
-    <div class="filters" id="filters"></div>
-  </details>
 </section>
 <section id="results" aria-labelledby="results-heading" hidden>
   <h2 id="results-heading">Snabbsökningar</h2>
+  <button type="button" id="show-all" hidden>Visa alla sökresultat</button>
   <ul id="preview-result" class="quick-results"></ul>
   <ul id="quick-results" class="quick-results"></ul>
 </section>
 </main>
 <script>
-const siteSearches = {
-  'Blocket': ['https://www.blocket.se/recommerce/forsale/search', 'q', /^\/recommerce\/forsale\/search\/?$/],
-  'Tradera': ['https://www.tradera.com/search', 'q', /^\/search\/?$/],
-  'Facebook Marketplace': ['https://www.facebook.com/marketplace/search/', 'query', /^\/marketplace\/(?:[A-Za-z0-9._-]+\/)?search\/?$/]
-};
 const feed = 'SweClockers Marknad';
-const sources = [...Object.keys(siteSearches), feed];
+const mailSources = ['Blocket', 'Facebook Marketplace'];
+const sources = ['Blocket', 'Tradera', 'Facebook Marketplace', feed];
 const token = document.querySelector('meta[name=watch-token]').content;
 const element = id => document.getElementById(id);
 const choice = element('list-choice');
 const term = element('term');
 const add = element('add');
 const resultPanel = element('results');
-const choices = new Map();
-const templates = new Map();
 const legacyKey = 'annonsbevakning:sokord-utkast';
 const selectedKey = 'annonsbevakning:vald-lista';
 let lists = [];
 let editing = null;
 let saving = false;
+let selectedWord = null;
 const resultsByList = new Map();
 let previewTimer;
 let directSources = [];
@@ -144,24 +133,6 @@ function writeBrowserValue(key, value) {
     if (value) localStorage.setItem(key, value);
     else localStorage.removeItem(key);
   } catch {}
-}
-
-for (const source of sources) {
-  const input = document.createElement('input');
-  input.type = 'checkbox';
-  const label = node('label', source);
-  label.prepend(input);
-  choices.set(source, input);
-  element('choices').append(label);
-  if (source !== feed) {
-    const filter = node('label', source + ' – länk med filter');
-    const url = document.createElement('input');
-    url.type = 'url';
-    url.autocomplete = 'off';
-    filter.append(url);
-    templates.set(source, url);
-    element('filters').append(filter);
-  }
 }
 
 async function request(action, payload) {
@@ -202,6 +173,19 @@ function renderLists(id) {
   const selected = lists.find(list => list.id === choice.value);
   const rows = selected.terms.map(word => {
     const row = node('li', '');
+    const select = node('button', word);
+    select.className = 'term-select';
+    select.type = 'button';
+    select.setAttribute('aria-pressed', String(selectedWord === word));
+    select.onclick = () => {
+      if (saving) return;
+      selectedWord = word;
+      for (const button of element('saved-terms').querySelectorAll('.term-select')) {
+        button.setAttribute('aria-pressed', String(button === select));
+      }
+      clearPreview();
+      search([word]);
+    };
     const buttons = node('span', '');
     buttons.className = 'actions';
     const edit = node('button', 'Ändra');
@@ -230,20 +214,13 @@ function renderLists(id) {
       }
     };
     buttons.append(edit, remove);
-    row.append(node('span', word), buttons);
+    row.append(select, buttons);
     return row;
   });
   element('saved-terms').replaceChildren(...rows);
   element('empty').hidden = !!rows.length;
   element('search-all').hidden = !rows.length;
   element('import').hidden = !browserValue(legacyKey)?.trim();
-}
-
-function searchOptions() {
-  return {
-    sources: sources.filter(source => choices.get(source).checked),
-    templates: Object.fromEntries([...templates].map(([source, input]) => [source, input.value]))
-  };
 }
 
 async function updateList(change) {
@@ -266,8 +243,11 @@ async function updateList(change) {
 
 function refreshResults() {
   const saved = resultsByList.get(choice.value);
-  element('quick-results').replaceChildren(...(saved?.values() || []));
-  resultPanel.hidden = !saved?.size && !element('preview-result').childElementCount;
+  const selected = selectedWord && saved?.get(selectedWord.toLowerCase());
+  const visible = selectedWord ? (selected ? [selected] : []) : [...(saved?.values() || [])];
+  element('quick-results').replaceChildren(...visible);
+  element('show-all').hidden = !selectedWord || (saved?.size || 0) <= 1;
+  resultPanel.hidden = !visible.length && !element('preview-result').childElementCount;
 }
 
 function clearPreview() {
@@ -278,6 +258,7 @@ function clearPreview() {
 
 function removeResult(word) {
   resultsByList.get(choice.value)?.delete(word.toLowerCase());
+  if (selectedWord === word) selectedWord = null;
   refreshResults();
 }
 
@@ -290,24 +271,8 @@ function submittedTerms(value) {
   return [...unique.values()];
 }
 
-function searchLink(source, word, template) {
-  const [base, parameter, path] = siteSearches[source];
-  let url = new URL(base);
-  if (template?.trim()) {
-    try {
-      const candidate = new URL(template);
-      if (candidate.origin === url.origin && path.test(candidate.pathname) && !candidate.username && !candidate.password) {
-        url = candidate;
-        url.hash = '';
-      }
-    } catch {}
-  }
-  url.searchParams.set(parameter, word);
-  return url;
-}
-
-async function search(words, options, preview = false) {
-  if (!words.length || !options.sources.length) return;
+async function search(words, preview = false) {
+  if (!words.length) return;
   const listId = choice.value;
   const saved = resultsByList.get(listId) || new Map();
   const cards = new Map();
@@ -322,20 +287,13 @@ async function search(words, options, preview = false) {
       saved.set(word.toLowerCase(), row);
     }
     const statuses = new Map();
-    for (const source of options.sources) {
+    for (const source of sources) {
       const line = node('div', '');
       line.className = 'source-result';
       const text = node('p', '');
-      const canSearch = directSources.includes(source) && !(source === 'Tradera' && options.templates[source]);
+      const canSearch = directSources.includes(source);
       text.setAttribute('role', 'status');
-      text.append(node('strong', source + ' · '), node('span', canSearch ? 'Söker …' : 'Träffar visas på sajten'));
-      if (source !== feed) {
-        for (const variant of word.split('|').map(value => value.trim()).filter(Boolean)) {
-          const link = external(word.includes('|') ? variant : 'Öppna sökning', searchLink(source, variant, options.templates[source]));
-          link.setAttribute('aria-label', source + ' – ' + variant);
-          text.append(' · ', link);
-        }
-      }
+      text.append(node('strong', source + ' · '), node('span', canSearch ? 'Söker …' : 'Källa ej ansluten'));
       line.append(text);
       row.append(line);
       if (canSearch) statuses.set(source, {line, message:text.querySelector('span')});
@@ -350,7 +308,7 @@ async function search(words, options, preview = false) {
   refreshResults();
   if (![...cards.values()].some(card => card.statuses.size)) return;
   try {
-    const responses = await request('quick-search', {...options, terms:words.join('\n'), perTerm:true});
+    const responses = await request('quick-search', {terms:words.join('\n'), perTerm:true});
     for (const [word, card] of cards) {
       for (const [source, view] of card.statuses) {
         const result = responses[source];
@@ -359,9 +317,10 @@ async function search(words, options, preview = false) {
           continue;
         }
         const hits = Object.hasOwn(result.byTerm, word) ? result.byTerm[word] : [];
-        view.message.textContent = hits.length
-          ? hits.length + (hits.length === 1 ? ' möjlig träff' : ' möjliga träffar')
-          : source === feed ? 'Ingen träff i senaste annonsflödet' : 'Ingen träff i sökningen';
+        const hitCount = hits.length + (hits.length === 1 ? ' möjlig träff' : ' möjliga träffar');
+        view.message.textContent = mailSources.includes(source)
+          ? hits.length ? hitCount + ' i bevakningsmejl' : 'Ingen träff i bevakningsmejlen'
+          : hits.length ? hitCount : source === feed ? 'Ingen träff i senaste annonsflödet' : 'Ingen träff i sökningen';
         if (!hits.length) continue;
         const items = node('ul', '');
         items.className = 'results-list';
@@ -383,7 +342,7 @@ term.addEventListener('input', event => {
   if (!editing) writeBrowserValue(termDraftKey(choice.value), term.value);
   clearPreview();
   if (event.isComposing || term.value.trim().length < 3) return;
-  previewTimer = setTimeout(() => search(submittedTerms(term.value), searchOptions(), true), 700);
+  previewTimer = setTimeout(() => search(submittedTerms(term.value), true), 700);
 });
 term.addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -392,6 +351,7 @@ term.addEventListener('keydown', event => {
   }
 });
 choice.addEventListener('change', () => {
+  selectedWord = null;
   renderLists(choice.value);
   resetEditor();
   clearPreview();
@@ -404,6 +364,7 @@ element('cancel').onclick = () => {
 element('create-form').addEventListener('submit', async event => {
   event.preventDefault();
   const input = element('list-name');
+  selectedWord = null;
   if (await updateList({action:'create', name:input.value})) {
     input.value = '';
     element('new-list').open = false;
@@ -419,13 +380,12 @@ element('term-form').addEventListener('submit', async event => {
   const submitted = term.value;
   const original = editing;
   const words = submittedTerms(submitted);
-  const options = searchOptions();
   clearPreview();
   if (!original) {
     term.value = '';
     term.focus();
   }
-  const result = await updateList({action:original ? 'edit' : 'add', term:submitted, original, options});
+  const result = await updateList({action:original ? 'edit' : 'add', term:submitted, original});
   if (!result) {
     if (!original) {
       term.value = [submitted, term.value].filter(Boolean).join('\n');
@@ -440,23 +400,22 @@ element('term-form').addEventListener('submit', async event => {
   } else {
     writeBrowserValue(termDraftKey(result.id), term.value);
   }
-  if (!options.sources.length) {
-    feedback('Sökordet är sparat. Välj minst en sajt under Sajter och filter.');
-    return;
-  }
-  await search(words, options);
+  selectedWord = null;
+  renderLists(result.id);
+  await search(words);
 });
 
-element('search-all').onclick = async () => {
-  const options = searchOptions();
-  const result = await updateList({action:'options', options});
-  if (!result) return;
-  if (!options.sources.length) {
-    feedback('Välj minst en sajt under Sajter och filter.');
-    return;
-  }
-  const list = result.lists.find(item => item.id === result.id);
-  if (list.terms.length) await search(list.terms, options);
+element('show-all').onclick = () => {
+  selectedWord = null;
+  renderLists(choice.value);
+  refreshResults();
+};
+
+element('search-all').onclick = () => {
+  if (saving) return;
+  element('show-all').onclick();
+  const list = lists.find(item => item.id === choice.value);
+  if (list.terms.length) search(list.terms);
 };
 
 element('import').onclick = async () => {
@@ -466,7 +425,8 @@ element('import').onclick = async () => {
   if (result) {
     writeBrowserValue(legacyKey, '');
     element('import').hidden = true;
-    await search(submittedTerms(previous), searchOptions());
+    element('show-all').onclick();
+    await search(submittedTerms(previous));
   }
 };
 
@@ -475,12 +435,10 @@ async function initialize() {
     const key = location.hash.slice(1);
     if (key) await request('unlock', {key});
     const state = await request('state');
-    directSources = state.available.filter(source => source === feed || source === 'Tradera');
+    directSources = state.available;
     lists = state.manualLists || [{
       id:'default', name:'Min lista', terms:state.rules.split('\n').map(line => line.trim()).filter(Boolean)
     }];
-    for (const [source, input] of choices) input.checked = (state.manual?.sources ?? sources).includes(source);
-    for (const [source, input] of templates) input.value = state.manual?.templates?.[source] || '';
     renderLists(browserValue(selectedKey));
     resetEditor();
     element('lists').hidden = false;
