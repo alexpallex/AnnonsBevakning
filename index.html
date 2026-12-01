@@ -3,187 +3,438 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<title>AnnonsBevakning</title>
+<meta name="watch-token" content="__CSRF__">
+<title>Annonsbevakaren</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#17233a;font:1rem/1.5 system-ui,sans-serif}
-main{width:min(43rem,calc(100% - 2rem));margin:clamp(2rem,8vh,5rem) auto}
-h1{font-size:clamp(2rem,7vw,3rem);line-height:1.04;letter-spacing:-.05em;margin:0 0 .65rem}
-h2{font-size:1.22rem;margin:0}p{margin:.5rem 0;color:#526174}.panel{margin-top:1.25rem;border:1px solid #d5dfec;background:#fff;border-radius:1rem;padding:clamp(1rem,4vw,1.6rem)}
-label,legend{font-weight:650}textarea{display:block;width:100%;margin:.35rem 0 .45rem;padding:.7rem;border:1px solid #8e9eb6;border-radius:.45rem;color:inherit;font:inherit;resize:vertical;min-height:3rem}
-fieldset{border:0;margin:1.05rem 0 0;padding:0}legend{padding:0;margin-bottom:.3rem}
-.choices,.actions,.source-links{display:flex;flex-wrap:wrap;gap:.45rem .8rem;align-items:center}
-.choices label{display:flex;align-items:center;gap:.35rem;font-weight:500;cursor:pointer}
-input[type=checkbox]{accent-color:#194688;width:1.1rem;height:1.1rem;margin:0}
-button{font:650 .96rem/1.35 system-ui,sans-serif;border:1px solid #aebdd4;border-radius:.45rem;padding:.65rem .82rem;background:#fff;color:#194688;cursor:pointer}
-button:hover{background:#e8f0fd}button.primary{background:#194688;border-color:#194688;color:#fff}button.primary:hover{background:#123568}
-button:disabled,button:disabled:hover{opacity:.55;cursor:default}
-:focus-visible{outline:3px solid #3476cf;outline-offset:3px}a{color:#194688;text-underline-offset:.18em}
-small{display:block;color:#526174;font-size:.88rem}.actions{margin-top:1rem}.site-row{display:flex;justify-content:space-between;align-items:baseline;gap:.7rem}
-.remove{padding:.15rem .4rem;border:0;text-decoration:underline;font-size:.88rem;white-space:nowrap}
-#list{list-style:none;padding:0;margin:.65rem 0 0}
-#list li{border-top:1px solid #d5dfec;padding:.55rem 0;overflow-wrap:anywhere}
-.source-links{font-size:.92rem;margin-top:.18rem}
-details{margin-top:1.35rem}summary{cursor:pointer;font-weight:650}
-#feedback:empty,#list:empty{display:none}
+:root{color-scheme:light;--text:#17202c;--muted:#505c6e;--accent:#204bb0;--border:#b8c2d0}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:var(--text);font:1rem/1.5 system-ui,sans-serif}
+main{width:min(100% - 36px,38rem);margin:clamp(2rem,7vh,4.5rem) auto 3rem}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(2rem,7vw,2.7rem);line-height:1.12;letter-spacing:-.05em}
+h2{font-size:1.15rem}h3{font-size:1rem}p,small{margin-top:.4rem}small,.muted{color:var(--muted)}
+section,details{margin-top:1.3rem;padding-top:1rem;border-top:1px solid #dce1ea}
+summary{cursor:pointer;font-weight:650}summary:focus-visible,button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #4774d7;outline-offset:3px}
+label:not(.check){display:block;font-weight:650}small{display:block;font-weight:400;font-size:.88rem}
+input:not([type=checkbox]),textarea{width:100%;margin-top:.25rem;padding:.54rem .63rem;font:inherit;color:var(--text);background:#fff;border:1px solid var(--border);border-radius:.37rem}
+textarea{resize:vertical}form{margin-top:1rem}.pairs{display:grid;grid-template-columns:1fr 1fr;gap:.55rem .7rem}
+.term-row{display:flex;gap:.6rem;justify-content:space-between;align-items:baseline;overflow-wrap:anywhere}
+.term-actions{display:flex;gap:.55rem;flex-shrink:0}
+.actions{display:flex;flex-wrap:wrap;gap:.5rem .85rem;align-items:center;margin-top:1rem}
+button{font:650 .96rem/1.35 system-ui,sans-serif;cursor:pointer}
+.primary{border:1px solid transparent;border-radius:.42rem;padding:.65rem .9rem;background:var(--accent);color:#fff}
+.primary:hover{background:#173988}
+.secondary{padding:.2rem 0;border:0;background:transparent;color:var(--accent);text-decoration:underline;text-underline-offset:.18em}
+a{color:var(--accent);text-underline-offset:.15em}
+button:disabled{opacity:.52;cursor:default}
+fieldset{border:0;padding:0;margin:.7rem 0 0}legend{padding:0;font-weight:650}
+.check{display:block;margin:.25rem 0;font-size:.95rem}.check input{accent-color:var(--accent);margin-right:.5rem}
+#feedback{margin-top:1rem}.error{color:#8e2632}
+ul{padding-left:1.25rem;margin:.5rem 0 0}li{margin:.35rem 0;overflow-wrap:anywhere}
+.connection-fields{display:grid;gap:.75rem;margin:.7rem 0}
+#email-row{margin-top:.7rem}
+[hidden]{display:none!important}
+@media(max-width:500px){.pairs{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <main>
-<h1>AnnonsBevakning</h1>
-<p>Bygg en lista med prylar och välj vilka sajter du vill söka på.</p>
-<section class="panel" aria-labelledby="input-title">
-<label id="input-title" for="terms">Vad letar du efter?</label>
-<textarea id="terms" rows="1" autocomplete="off" aria-describedby="hint"></textarea>
-<small id="hint">Sökordet syns direkt i listan. Tryck Enter för att lägga till nästa, eller klistra in en lista med ett sökord per rad.</small>
-<fieldset>
-<legend>Sök här</legend>
-<div class="choices">
-<label><input name="source" type="checkbox" value="blocket" checked>Blocket</label>
-<label><input name="source" type="checkbox" value="tradera" checked>Tradera</label>
-<label><input name="source" type="checkbox" value="facebook" checked>Facebook Marketplace</label>
+<h1>Annonsbevakaren</h1>
+<p class="muted" id="intro">S�ker var 15:e minut i 14 dagar. Du kan st�nga webbl�saren medan bevakningen k�r.</p>
+<p id="feedback" role="status" aria-live="polite">�ppnar bevakningen.</p>
+<form id="term-form" hidden>
+<label for="term">S�kord att bevaka</label>
+<textarea id="term" rows="2" required maxlength="900" aria-describedby="term-help"></textarea>
+<small id="term-help">Tryck Enter f�r att l�gga till. Klistra in flera s�kord med ett per rad.</small>
+<div class="actions">
+<button type="submit" class="primary" id="add">L�gg till i bevakningen</button>
+<button type="button" class="secondary" id="cancel-edit" hidden>Avbryt �ndring</button>
 </div>
+<ul id="products"></ul>
+</form>
+<form id="watch" hidden>
+<details id="filter">
+<summary>Filter och mejl</summary>
+<div class="pairs">
+<label>Postnummer (Tradera)<input name="zip" placeholder="136 40" inputmode="numeric" pattern="[0-9 ]{3,9}" maxlength="9"></label>
+<label>Maxpris i kr (Tradera)<input name="maxPrice" inputmode="numeric" pattern="[0-9]{1,7}" maxlength="7"></label>
+</div>
+<small>Blocket och Facebook anv�nder plats och pris fr�n s�kningarna du sparar p� sajterna.</small>
+<label id="email-row">Mejladress f�r tr�ffar <input name="email" type="email" autocomplete="email" maxlength="254"></label>
+<small id="email-note">Valfritt. Tr�ffarna visas ocks� i appen.</small>
+<fieldset id="source-choice">
+<legend>K�llor att bevaka i appen</legend>
 </fieldset>
-</section>
-<section class="panel" aria-labelledby="list-title">
-<h2 id="list-title">Dina sökningar</h2>
-<p id="summary">Listan är tom.</p>
-<ul id="list"></ul>
-<div class="actions"><button type="button" class="primary" id="open" disabled>Öppna valda sökningar</button></div>
-<p id="feedback" aria-live="polite"></p>
-</section>
-<details>
-<summary>Spara sökning och få notiser</summary>
-<p>Välj område och eventuellt maxpris på sajten där du söker. Använd <strong>Bevaka</strong> på Blocket, <strong>Spara sökning</strong> på Tradera eller <strong>Meddela mig</strong> på Facebook Marketplace om alternativet visas.</p>
 </details>
-<noscript><p>Aktivera JavaScript för att använda listan. Du kan också söka direkt på <a href="https://www.blocket.se/recommerce/forsale/search">Blocket</a>, <a href="https://www.tradera.com/search">Tradera</a> eller <a href="https://www.facebook.com/marketplace/">Facebook Marketplace</a>.</p></noscript>
+<div class="actions">
+<button class="primary" type="submit" value="start">Starta bevakning</button>
+<button class="secondary" type="submit" value="save" formnovalidate>Spara filter</button>
+</div>
+<small id="setupHint"></small>
+</form>
+<section id="running" hidden aria-labelledby="heading">
+<h2 id="heading">Bevakningen �r ig�ng</h2>
+<p id="runningText"></p><p class="muted" id="checked"></p>
+<div class="actions"><button type="button" class="secondary" id="stop">Stoppa bevakning</button></div>
+</section>
+<section id="hits" hidden aria-labelledby="hitsHeading">
+<h2 id="hitsHeading">M�jliga tr�ffar</h2>
+<p class="muted" id="hitNote">Inga tr�ffar �n.</p>
+<ul id="results"></ul>
+</section>
+<details id="sources" hidden>
+<summary>K�llstatus och fler sajter</summary>
+<ul id="source-status"></ul>
+<p>Extra att kolla sj�lv. <a href="https://www.sweclockers.com/marknad/kategori/ljud" target="_blank" rel="noopener noreferrer">SweClockers Ljud</a> f�r headset och <a href="https://www.vinted.se/" target="_blank" rel="noopener noreferrer">Vinted</a> f�r o�ppnade sk�nhetsprodukter.</p>
+</details>
+<details id="settings" hidden>
+<summary>Anslutningar</summary>
+<p>St�ll in en g�ng. Endast ifyllda uppgifter sparas i appmappen. L�mna nyckel eller l�senord tomt f�r att beh�lla det sparade v�rdet.</p>
+<form id="connections">
+<div id="connection-fields"></div>
+<div class="actions"><button class="primary" type="submit">Spara anslutningar</button>
+<button class="secondary" type="button" id="test-mail">Skicka testmejl</button></div>
+<p id="connectionNote" role="status" aria-live="polite"></p>
+</form>
+</details>
 </main>
 <script>
-const sites = {
-  blocket: ['Blocket', 'https://www.blocket.se/recommerce/forsale/search?q='],
-  tradera: ['Tradera', 'https://www.tradera.com/search?q='],
-  facebook: ['Facebook Marketplace', 'https://www.facebook.com/marketplace/search/?query=']
-};
-const storageKey = 'annonsbevakning.searches.v1';
-const input = document.querySelector('#terms');
-const boxes = [...document.querySelectorAll('input[name=source]')];
-const list = document.querySelector('#list');
-const summary = document.querySelector('#summary');
+const token = document.querySelector('meta[name=watch-token]').content;
+const form = document.querySelector('#watch');
+const termForm = document.querySelector('#term-form');
+const termInput = document.querySelector('#term');
+const products = document.querySelector('#products');
+const running = document.querySelector('#running');
 const feedback = document.querySelector('#feedback');
-const openButton = document.querySelector('#open');
-let saved = [];
-let pending = [];
-try {
-  const data = JSON.parse(localStorage.getItem(storageKey) || '{}');
-  if (Array.isArray(data.terms)) saved = data.terms.filter(term => typeof term === 'string');
-  if (typeof data.draft === 'string') input.value = data.draft;
-  if (Array.isArray(data.sources)) for (const box of boxes) box.checked = data.sources.includes(box.value);
-} catch {}
+const stop = document.querySelector('#stop');
+const add = document.querySelector('#add');
+const cancelEdit = document.querySelector('#cancel-edit');
+const sourceChoice = document.querySelector('#source-choice');
+const feeds = ['Tradera', 'Blocket', 'Facebook Marketplace'];
+const inputs = {};
+let acting = false;
+let state = null;
+let area = '';
+let settingsLoaded = false;
+let shownRules = null;
+let editing = null;
 
-function sourceKeys() {
-  return boxes.filter(box => box.checked).map(box => box.value);
+function el(tag, text = '', className = '') {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
 }
 
-function key(term) {
-  return term.normalize('NFKC').toLocaleLowerCase('sv-SE');
+async function request(action, payload) {
+  const options = payload === undefined ? undefined : {
+    method:'POST', headers:{'Content-Type':'application/json','X-Watch-Token':token},
+    body:JSON.stringify(payload)
+  };
+  const response = await fetch('/api/' + action, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Bevakningen svarade med ett fel.');
+  return data;
 }
 
-function draftTerms() {
-  return input.value.split(/\r?\n/).map(term => term.trim().replace(/\s+/g,' ')).filter(Boolean);
+function status(text, error = false) {
+  feedback.textContent = text;
+  feedback.hidden = !text;
+  feedback.classList.toggle('error', error);
 }
 
-function terms() {
-  const all = [...saved, ...draftTerms()];
-  return [...new Map(all.map(term => [key(term),term])).values()];
+function date(timestamp) {
+  return new Date(timestamp * 1000).toLocaleString('sv-SE', {dateStyle:'medium', timeStyle:'short'});
 }
 
-function remember() {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify({terms:saved, draft:input.value, sources:sourceKeys()}));
-  } catch {}
+function link(name, url) {
+  const anchor = el('a', name);
+  anchor.href = url;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+  return anchor;
 }
 
-function urlFor(source, term) {
-  return sites[source][1] + encodeURIComponent(term);
+function field(label, value, placeholder, type = 'text') {
+  const wrapper = el('label', label);
+  const input = el('input');
+  input.type = type;
+  input.value = value;
+  input.placeholder = placeholder;
+  wrapper.append(input);
+  return [wrapper, input];
 }
 
-function render() {
-  const current = terms();
-  const sources = sourceKeys();
-  list.replaceChildren(...current.map(term => {
-    const row = document.createElement('li');
-    const header = document.createElement('div');
-    header.className = 'site-row';
-    const name = document.createElement('strong');
-    name.textContent = term;
-    const remove = document.createElement('button');
+function renderRules(rules) {
+  if (shownRules === rules) return;
+  shownRules = rules;
+  products.replaceChildren(...rules.split('\n').filter(Boolean).map(rule => {
+    const row = el('li', '', 'term-row');
+    const buttons = el('span', '', 'term-actions');
+    const edit = el('button', '�ndra', 'secondary');
+    edit.type = 'button';
+    edit.setAttribute('aria-label', '�ndra ' + rule);
+    edit.onclick = () => {
+      if (acting) return;
+      editing = rule;
+      termInput.value = rule;
+      add.textContent = 'Spara �ndring';
+      cancelEdit.hidden = false;
+      termInput.focus();
+      termInput.select();
+    };
+    const remove = el('button', 'Ta bort', 'secondary');
     remove.type = 'button';
-    remove.className = 'remove';
-    remove.textContent = 'Ta bort';
-    remove.setAttribute('aria-label','Ta bort ' + term);
-    remove.addEventListener('click', () => {
-      saved = saved.filter(value => key(value) !== key(term));
-      input.value = draftTerms().filter(value => key(value) !== key(term)).join('\n');
-      pending = [];
-      feedback.textContent = '';
-      render();
-      input.focus();
-    });
-    header.append(name,remove);
-    const links = document.createElement('div');
-    links.className = 'source-links';
-    for (const source of sources) {
-      const anchor = document.createElement('a');
-      anchor.textContent = sites[source][0];
-      anchor.href = urlFor(source,term);
-      anchor.target = '_blank';
-      anchor.rel = 'noopener noreferrer';
-      links.append(anchor);
-    }
-    row.append(header,links);
+    remove.setAttribute('aria-label', 'Ta bort ' + rule);
+    remove.onclick = () => editRules('remove', rule);
+    buttons.append(edit, remove);
+    row.append(el('span', rule), buttons);
     return row;
   }));
-  const count = current.length * sources.length;
-  summary.textContent = !current.length ? 'Listan är tom.' : !sources.length
-    ? 'Kryssa i minst en sajt under Sök här.'
-    : count === 1 ? '1 sökning klar att öppna.' : count + ' sökningar klara att öppna.';
-  openButton.disabled = !count;
-  openButton.textContent = pending.length ? 'Öppna återstående (' + pending.length + ')' : 'Öppna valda sökningar';
-  remember();
 }
 
-function addDraft() {
-  saved = terms();
-  input.value = '';
-  render();
+function resetEditor() {
+  editing = null;
+  termInput.value = '';
+  add.textContent = 'L�gg till i bevakningen';
+  cancelEdit.hidden = true;
 }
 
-input.addEventListener('input', () => { pending = []; feedback.textContent = ''; render(); });
-input.addEventListener('keydown', event => {
+async function editRules(action, term) {
+  if (acting) return;
+  acting = true;
+  add.disabled = true;
+  cancelEdit.disabled = true;
+  try {
+    const result = await request(action, {term, original: editing});
+    render({...state, ...result});
+    if (action === 'add' || action === 'edit') {
+      resetEditor();
+      status(result.active ? 'Sparat. S�kordet ing�r i n�sta kontroll.' : 'S�kordet �r sparat.');
+    } else {
+      if (editing === term) resetEditor();
+      status(result.rules ? 'S�kordet �r borttaget.' : 'Listan �r tom. Bevakningen �r stoppad.');
+    }
+    termInput.focus();
+  } catch (error) {
+    status(error.message, true);
+  } finally {
+    acting = false;
+    add.disabled = false;
+    cancelEdit.disabled = false;
+    stop.disabled = state.busy;
+    updateStart();
+  }
+}
+
+for (const source of feeds) {
+  const label = el('label', '', 'check');
+  const checkbox = el('input');
+  checkbox.type = 'checkbox';
+  checkbox.checked = true;
+  const description = el('span', source);
+  label.append(checkbox, description);
+  sourceChoice.append(label);
+  inputs[source] = {checkbox, description};
+  checkbox.addEventListener('change', updateStart);
+}
+
+function selected() {
+  return feeds.filter(source => inputs[source].checkbox.checked && !inputs[source].checkbox.disabled);
+}
+
+function updateStart() {
+  if (!state) return;
+  const start = form.querySelector('button[value=start]');
+  start.disabled = acting || state.busy || !state.rules || !selected().length;
+  form.querySelector('button[value=save]').disabled = acting || state.busy;
+  const hint = document.querySelector('#setupHint');
+  hint.textContent = !state.available.length ? (state.hosted
+    ? 'Listan sparas. Bevakningen kan starta n�r en k�lla har anslutits p� servern.'
+    : '�ppna Anslutningar och l�gg till en k�lla f�r automatisk bevakning.')
+    : !selected().length ? 'V�lj en ansluten k�lla under Filter och mejl.' : '';
+}
+
+function render(next, load = false) {
+  state = next;
+  if (load) {
+    area = state.area || '';
+    for (const key of ['zip', 'maxPrice', 'email']) form.elements[key].value = state[key] || '';
+    for (const source of feeds) inputs[source].checkbox.checked = state.sources.includes(source);
+    if (state.hosted) {
+      document.querySelector('#filter').open = true;
+      document.querySelector('#email-note').textContent = 'Valfritt n�r mejl �r anslutet. Tr�ffarna visas h�r.';
+    }
+  }
+  termForm.hidden = false;
+  renderRules(state.rules);
+  form.hidden = state.active;
+  running.hidden = !state.active;
+  stop.disabled = acting || state.busy;
+  document.querySelector('#hits').hidden = false;
+  document.querySelector('#sources').hidden = false;
+  document.querySelector('#settings').hidden = state.hosted;
+  document.querySelector('#email-row').hidden = state.hosted && !state.mailReady;
+  for (const source of feeds) {
+    const ready = state.available.includes(source);
+    inputs[source].checkbox.disabled = !ready;
+    inputs[source].description.textContent = source + (ready ? '' : ' (ej ansluten)');
+  }
+  const summary = document.querySelector('#source-status');
+  summary.replaceChildren(...feeds.map(source => {
+    const ready = state.available.includes(source);
+    const check = state.active && !state.sources.includes(source) ? 'Avst�ngd'
+      : state.status[source] || (source === 'Tradera' ? 'S�ker direkt' : 'L�ser bevakningsmejl');
+    return el('li', source + ' � ' + (ready ? check : 'Anv�nd sajtens egen bevakning eller anslut k�llan'));
+  }));
+  const runText = state.end ? 'Bevakar till ' + date(state.end) + '. ' : '';
+  document.querySelector('#runningText').textContent = runText + (state.hosted
+    ? 'Du kan st�nga sidan.' : 'Du kan st�nga fliken. L�t datorn vara p� och vaken.');
+  const checked = state.busy ? 'Kontroll p�g�r.' : state.last ? 'Senast kontrollerat ' + date(state.last) + '.' : 'F�rsta kontrollen startar strax.';
+  const nextCheck = state.next && !state.busy ? 'N�sta kontroll ' + date(state.next) + '.' : '';
+  document.querySelector('#checked').textContent = [checked, nextCheck, state.mailStatus].filter(Boolean).join(' ');
+  document.querySelector('#hitNote').textContent = state.hits ? state.hits + ' sparade tr�ffar.' : 'Inga tr�ffar �n.';
+  document.querySelector('#results').replaceChildren(...state.recent.map(hit => {
+    const row = el('li');
+    row.append(link(hit.title, hit.url), el('small', [hit.source, hit.location,
+      hit.price == null ? '' : hit.price + ' kr', date(hit.time),
+      hit.match ? 'Matchade: ' + hit.match : ''].filter(Boolean).join(' � ')));
+    return row;
+  }));
+  updateStart();
+}
+
+function watchPayload() {
+  const data = Object.fromEntries(new FormData(form));
+  data.sources = selected();
+  data.area = area;
+  data.rules = state.rules;
+  return data;
+}
+
+async function action(name) {
+  if (acting) return;
+  acting = true;
+  updateStart();
+  stop.disabled = true;
+  status('');
+  try {
+    const data = name === 'stop' ? {} : watchPayload();
+    if (name === 'start' && !data.rules) throw new Error('L�gg till minst en pryl.');
+    if (name === 'start' && data.email && !state.mailReady) throw new Error('Anslut en mejlavs�ndare eller l�mna mejladressen tom.');
+    await request(name, data);
+    acting = false;
+    render(await request('state'));
+    if (name === 'stop') status('Bevakningen �r stoppad. Du kan �ndra s�kningen.');
+    if (name === 'save') status('Filtren �r sparade.');
+  } catch (error) {
+    acting = false;
+    updateStart();
+    stop.disabled = false;
+    status(error.message, true);
+  }
+}
+
+const connections = {
+  tradera: ['Tradera', 'App-ID och appnyckel h�mtas hos Traderas utvecklarprogram.', {
+    app_id:'App-ID',app_key:'Appnyckel'
+  }],
+  imap: ['Inkommande mejl (Blocket och Facebook)', 'Sortera bevakningsmejlen i var sin mapp p� kontot.', {
+    host:'IMAP-server',port:'Port (standard 993)',user:'Anv�ndarnamn',password:'Appl�senord',blocket_folder:'Mapp f�r Blocket',facebook_folder:'Mapp f�r Facebook'
+  }],
+  smtp: ['Skicka tr�ffar via mejl', 'Anv�nd mejlleverant�rens SMTP-inst�llningar.', {
+    host:'SMTP-server',port:'Port (standard 465)',user:'Anv�ndarnamn',password:'Appl�senord',from:'Avs�ndaradress (valfritt)'
+  }]
+};
+const connectionForm = document.querySelector('#connections');
+const connectionNote = document.querySelector('#connectionNote');
+const connectionFields = document.querySelector('#connection-fields');
+
+function renderConnections(data) {
+  connectionFields.replaceChildren(...Object.entries(connections).map(([group, [title, help, fields]]) => {
+    const block = el('section');
+    block.append(el('h3', title), el('p', help, 'muted'));
+    if (group === 'tradera') block.append(link('�ppna Traderas utvecklarprogram', 'https://api.tradera.com/'));
+    const controls = el('div', '', 'connection-fields');
+    for (const [key, label] of Object.entries(fields)) {
+      const secret = key === 'password' || key === 'app_key';
+      const value = data[group]?.[key];
+      const [wrapper, input] = field(label, secret ? '' : value || '', secret && value ? 'Sparat' : '', secret ? 'password' : 'text');
+      input.name = group + '.' + key;
+      input.autocomplete = secret ? 'new-password' : 'off';
+      controls.append(wrapper);
+    }
+    block.append(controls);
+    return block;
+  }));
+}
+
+document.querySelector('#settings').addEventListener('toggle', async event => {
+  if (!event.target.open || settingsLoaded) return;
+  try {
+    renderConnections(await request('connections'));
+    settingsLoaded = true;
+  } catch (error) {
+    connectionNote.textContent = error.message;
+  }
+});
+connectionForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!settingsLoaded) return;
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    const payload = {};
+    for (const [name, value] of new FormData(connectionForm)) {
+      const [group, key] = name.split('.');
+      (payload[group] ??= {})[key] = value;
+    }
+    renderConnections(await request('connections', payload));
+    render(await request('state'));
+    connectionNote.textContent = 'Anslutningarna �r sparade.';
+  } catch (error) {
+    connectionNote.textContent = error.message;
+  } finally { button.disabled = false; }
+});
+document.querySelector('#test-mail').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const email = form.elements.email.value;
+  button.disabled = true;
+  try {
+    if (!email) throw new Error('Fyll i mejladressen under Filter och mejl f�rst.');
+    connectionNote.textContent = (await request('test', {email})).message;
+  } catch (error) {
+    connectionNote.textContent = error.message;
+  } finally { button.disabled = false; }
+});
+form.addEventListener('submit', event => {event.preventDefault(); action(event.submitter?.value || 'start');});
+termForm.addEventListener('submit', event => {
+  event.preventDefault();
+  editRules(editing ? 'edit' : 'add', termInput.value);
+});
+cancelEdit.addEventListener('click', () => {resetEditor(); termInput.focus();});
+termInput.addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
-    pending = [];
-    feedback.textContent = '';
-    addDraft();
+    termForm.requestSubmit();
   }
 });
-for (const box of boxes) box.addEventListener('change', () => { pending = []; feedback.textContent = ''; render(); });
-openButton.addEventListener('click', () => {
-  const urls = pending.length ? pending : terms().flatMap(term => sourceKeys().map(source => urlFor(source,term)));
-  let opened = 0;
-  for (const url of urls) {
-    const tab = window.open('about:blank','_blank');
-    if (!tab) break;
-    tab.opener = null;
-    tab.location.replace(url);
-    opened++;
-  }
-  pending = urls.slice(opened);
-  addDraft();
-  feedback.textContent = pending.length === 0 ? 'Alla sökningar har öppnats.'
-    : pending.length + ' återstår. Använd samma knapp för att fortsätta, eller öppna länkarna i listan.';
-});
-render();
+stop.addEventListener('click', () => action('stop'));
+async function initialize() {
+  try {
+    const key = location.hash.slice(1);
+    if (key) await request('unlock', {key});
+    render(await request('state'), true);
+    status('');
+  } catch (error) { status(error.message, true); }
+}
+initialize();
+setInterval(async () => {
+  if (!state || acting) return;
+  try {
+    const latest = await request('state');
+    if (!acting) render(latest);
+  } catch (error) { status(error.message, true); }
+}, 5000);
 </script>
 </body>
 </html>
