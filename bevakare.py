@@ -280,7 +280,7 @@ def tradera_items(config, settings, rules):
         with urlopen(request, timeout=15, context=TLS) as response:
             data = json.load(response)
         if data.get("errors") or "items" not in data:
-            raise RuntimeError("Tradera svarade med ett s�kfel. Kontrollera s�kord och filter.")
+            raise RuntimeError("Tradera svarade med ett sökfel. Kontrollera sökord och filter.")
         truncated |= (data.get("totalNumberOfPages") or 0) > 1
         for item in data["items"] or []:
             link = listing_link("Tradera", item.get("itemUrl") or "")
@@ -294,7 +294,7 @@ def tradera_items(config, settings, rules):
             results[link[0]] = record("Tradera", link, title, region, price)
     status = f"{len(results)} annonser kontrollerade"
     if truncated:
-        status += " � bara de 240 nyaste per s�kning. Precisera s�korden vid behov."
+        status += " · bara de 240 nyaste per sökning. Precisera sökorden vid behov."
     return list(results.values()), status
 
 
@@ -355,7 +355,7 @@ def mail_records(source, message, rules, area):
             if len(ids) != 1 or not match_rule(subject, rules):
                 continue
             label = subject
-        location = f"Sparad s�kning: {area}" if area else "Plats ej verifierad"
+        location = f"Sparad sökning: {area}" if area else "Plats ej verifierad"
         hits[link[0]] = record(source, link, label, location)
     return list(hits.values()), len(ids)
 
@@ -364,11 +364,11 @@ def mail_items(source, config, settings, rules):
     account = settings.get("imap", {})
     folder = account.get("blocket_folder" if source == "Blocket" else "facebook_folder")
     if not folder or not all(account.get(key) for key in ("host", "user", "password")):
-        return [], "Anslut en bevakningsmapp. Anv�nd sajtens egna notiser tills dess."
+        return [], "Anslut en bevakningsmapp. Använd sajtens egna notiser tills dess."
     if folder == account.get("blocket_folder") == account.get("facebook_folder"):
-        return [], "Ange olika bevakningsmappar f�r Blocket och Facebook."
+        return [], "Ange olika bevakningsmappar för Blocket och Facebook."
     if not re.fullmatch(r"[A-Za-z0-9_ /\.-]{1,100}", folder):
-        return [], "Anv�nd ett enkelt IMAP-mappnamn med bokst�ver A-Z."
+        return [], "Använd ett enkelt IMAP-mappnamn med bokstäver A–Z."
     start = datetime.fromtimestamp(config["start"])
     months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
     since = f"{start.day}-{months[start.month - 1]}-{start.year}"
@@ -377,33 +377,33 @@ def mail_items(source, config, settings, rules):
                          timeout=12) as mailbox:
         mailbox.login(account["user"], account["password"])
         if mailbox.select(f'"{folder}"', readonly=True)[0] != "OK":
-            raise RuntimeError("Kunde inte �ppna bevakningsmappen.")
+            raise RuntimeError("Kunde inte öppna bevakningsmappen.")
         status, data = mailbox.uid("SEARCH", None, "SINCE", since)
         if status != "OK":
-            raise RuntimeError("Kunde inte s�ka efter bevakningsmejl.")
+            raise RuntimeError("Kunde inte söka efter bevakningsmejl.")
         ids = data[0].split() if data and data[0] else []
         if ids:
             status, data = mailbox.uid("FETCH", b",".join(ids[-60:]), "(BODY.PEEK[]<0.350000>)")
             if status != "OK":
-                raise RuntimeError("Kunde inte h�mta ett bevakningsmejl.")
+                raise RuntimeError("Kunde inte hämta ett bevakningsmejl.")
             for part in data:
                 if isinstance(part, tuple):
                     message = BytesParser(policy=policy.default).parsebytes(part[1])
                     items, links = mail_records(source, message, rules, config["area"])
                     hits.extend(items)
                     link_count += links
-    status = f"{min(60, len(ids))} bevakningsmejl l�sta � {link_count} direkta annonsl�nkar"
+    status = f"{min(60, len(ids))} bevakningsmejl lästa · {link_count} direkta annonslänkar"
     if ids and not link_count:
-        status += " � kontrollera att mejlen inneh�ller annonsl�nkar"
+        status += " · kontrollera att mejlen innehåller annonslänkar"
     if len(ids) > 60:
-        status += " � bara de 60 senaste mejlen"
+        status += " · bara de 60 senaste mejlen"
     return hits, status
 
 
 def send_mail(settings, recipient, subject, body):
     smtp = settings.get("smtp", {})
     if not all(smtp.get(key) for key in ("host", "user", "password")):
-        raise RuntimeError("Ange SMTP-server, anv�ndarnamn och appl�senord i anslutningar.json.")
+        raise RuntimeError("Ange SMTP-server, användarnamn och applösenord i anslutningar.json.")
     msg = EmailMessage()
     msg["From"] = smtp.get("from") or smtp["user"]
     msg["To"] = recipient
@@ -427,17 +427,17 @@ def describe_error(error):
         return f"Tradera svarade HTTP {error.code}. Kontrollera nycklar eller API-status."
     if isinstance(error, RuntimeError):
         return str(error)
-    return f"Anslutningen misslyckades ({type(error).__name__}). Kontrollera inst�llningarna."
+    return f"Anslutningen misslyckades ({type(error).__name__}). Kontrollera inställningarna."
 
 
 def validated(payload):
     rules = payload.get("rules", "").strip()
     rule_lines = rules_from(rules)
     if len(rules) > 900 or len(rule_lines) > 8 or any(len(line) > 5 for line in rule_lines):
-        raise ValueError("Anv�nd h�gst �tta rader och fem namn per rad.")
+        raise ValueError("Använd högst åtta rader och fem namn per rad.")
     zip_code = re.sub(r"\s+", "", payload.get("zip", ""))
     if zip_code and not re.fullmatch(r"\d{3,5}", zip_code):
-        raise ValueError("Ange 3-5 siffror i postnumret.")
+        raise ValueError("Ange 3–5 siffror i postnumret.")
     price = payload.get("maxPrice", "").strip()
     if price and not re.fullmatch(r"[0-9]{1,7}", price):
         raise ValueError("Ange maxpris som ett helt antal kronor.")
@@ -468,7 +468,7 @@ class Watcher:
     def configure(self, action, payload):
         with self.lock:
             if self.busy:
-                raise ValueError("En kontroll p�g�r. F�rs�k igen om en stund.")
+                raise ValueError("En kontroll pågår. Försök igen om en stund.")
             draft = deepcopy(self.state)
             now = int(time.time())
             if action in ("save", "start"):
@@ -478,11 +478,11 @@ class Watcher:
                     if draft["email"] and (not smtp or not RECIPIENT or draft["email"].casefold() != RECIPIENT.casefold()):
                         raise ValueError("Ange e-postadressen som fick inbjudan till bevakningen.")
                     if action == "start" and not set(draft["sources"]).intersection(sources):
-                        raise ValueError("V�lj minst en ansluten annonsk�lla.")
+                        raise ValueError("Välj minst en ansluten annonskälla.")
                 if (action == "start" or draft["active"]) and (
                     not rules_from(draft["rules"]) or not draft["sources"]
                 ):
-                    raise ValueError("Ange minst ett s�kord och v�lj minst en k�lla.")
+                    raise ValueError("Ange minst ett sökord och välj minst en källa.")
             if action == "start":
                 if not draft["end"] or draft["end"] <= now:
                     draft["start"], draft["end"] = now, now + DURATION
@@ -495,7 +495,7 @@ class Watcher:
 
     def edit_rules(self, action, term, original=None):
         if not isinstance(term, str) or not term.strip():
-            raise ValueError("Skriv ett s�kord f�rst.")
+            raise ValueError("Skriv ett sökord först.")
         with self.lock:
             rules = self.state["rules"].splitlines()
             if action == "add":
@@ -509,13 +509,13 @@ class Watcher:
                 rules = [rule for rule in rules if rule != term]
             else:
                 if original not in rules:
-                    raise ValueError("S�kordet har redan �ndrats eller tagits bort.")
+                    raise ValueError("Sökordet har redan ändrats eller tagits bort.")
                 if len(term.splitlines()) != 1 or not words(term):
-                    raise ValueError("Skriv ett s�kord p� en rad.")
+                    raise ValueError("Skriv ett sökord på en rad.")
                 term = term.strip()
                 position = rules.index(original)
                 if any(rule.casefold() == term.casefold() for i, rule in enumerate(rules) if i != position):
-                    raise ValueError("S�kordet finns redan i listan.")
+                    raise ValueError("Sökordet finns redan i listan.")
                 rules[position] = term
             updated = validated({"rules": "\n".join(rules)})["rules"]
             if updated == self.state["rules"]:
@@ -567,10 +567,10 @@ class Watcher:
                             write_state(draft)
                             self.state = draft
                 except Exception:
-                    logging.exception("Kontrollen avbr�ts")
+                    logging.exception("Kontrollen avbröts")
                     with self.lock:
                         if revision == self.rules_revision:
-                            self.state.update(next=now + INTERVAL, mailStatus="Kontrollen avbr�ts. Se bevakare.log.")
+                            self.state.update(next=now + INTERVAL, mailStatus="Kontrollen avbröts. Se bevakare.log.")
                 finally:
                     with self.lock:
                         self.busy = False
@@ -583,7 +583,7 @@ class Watcher:
         try:
             settings = read_settings()
         except (ValueError, OSError):
-            draft["status"] = dict.fromkeys(draft["sources"], "Kunde inte l�sa anslutningar.json.")
+            draft["status"] = dict.fromkeys(draft["sources"], "Kunde inte läsa anslutningar.json.")
             return
         draft["status"] = {}
         for source in draft["sources"]:
@@ -608,23 +608,23 @@ class Watcher:
         # Persist the outbox before attempting delivery so a failed scan can be retried.
         write_state(draft)
         if not draft["email"]:
-            draft["mailStatus"] = "Tr�ffar visas h�r. Fyll i mottagaradress f�r e-post."
+            draft["mailStatus"] = "Träffar visas här. Fyll i mottagaradress för e-post."
         elif pending and time.time() < draft["end"]:
             try:
                 body = "\n\n".join(format_hit(hit) for hit in pending)
-                send_mail(settings, draft["email"], f"Annonsbevakaren � {len(pending)} m�jliga tr�ffar", body)
+                send_mail(settings, draft["email"], f"Annonsbevakaren · {len(pending)} möjliga träffar", body)
                 for hit in pending:
                     hit["sent"] = True
-                draft["mailStatus"] = f"Senaste utskick: {len(pending)} tr�ffar."
+                draft["mailStatus"] = f"Senaste utskick: {len(pending)} träffar."
             except Exception as error:
                 draft["mailStatus"] = describe_error(error)
         elif not draft["mailStatus"]:
-            draft["mailStatus"] = "Inga nya tr�ffar att skicka."
+            draft["mailStatus"] = "Inga nya träffar att skicka."
 
 
 def format_hit(hit):
     meta = [hit["source"], hit["location"], f'{hit["price"]} kr' if hit["price"] is not None else ""]
-    return f'{hit["title"]}\n{" � ".join(filter(None, meta))}\n{hit["url"]}'
+    return f'{hit["title"]}\n{" · ".join(filter(None, meta))}\n{hit["url"]}'
 
 
 def demo(payload):
@@ -633,7 +633,7 @@ def demo(payload):
     sample = rules[0][0]
     examples = [sample, f"Begagnad {sample}", f"{sample} med originalkartong"]
     return [{"source": source, "title": title,
-             "location": config["area"] or "Exempelomr�de", "price": None,
+             "location": config["area"] or "Exempelområde", "price": None,
              "match": match_rule(title, rules), "demo": True}
             for source, title in zip(SOURCES, examples) if source in config["sources"]]
 
@@ -658,7 +658,7 @@ class Handler(BaseHTTPRequestHandler):
             return True
         if self.headers.get("Host") in {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}:
             return True
-        self.send({"error": "�ppna prototypen via den lokala adressen."}, 403)
+        self.send({"error": "Öppna prototypen via den lokala adressen."}, 403)
         return False
 
     def authorized(self):
@@ -676,12 +676,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send(page, content_type="text/html; charset=utf-8")
         elif self.path == "/api/state":
             if not self.authorized():
-                self.send({"error": "�ppna hela l�nken du fick f�r att komma in."}, 401)
+                self.send({"error": "Öppna hela länken du fick för att komma in."}, 401)
                 return
             try:
                 sources, smtp = available(read_settings())
             except (ValueError, TypeError, AttributeError, OSError):
-                self.send({"error": "Kunde inte l�sa serverns anslutningar."}, 503)
+                self.send({"error": "Kunde inte läsa serverns anslutningar."}, 503)
                 return
             self.send({**self.server.watcher.snapshot(), "available": sources, "mailReady": smtp,
                        "hosted": bool(PUBLIC_ORIGIN)})
@@ -691,7 +691,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 self.send(local_connections(read_settings()))
             except (ValueError, TypeError, AttributeError, OSError):
-                self.send({"error": "Kunde inte l�sa anslutningar.json."}, 503)
+                self.send({"error": "Kunde inte läsa anslutningar.json."}, 503)
         else:
             self.send({"error": "Sidan finns inte."}, 404)
 
@@ -699,25 +699,25 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():
             return
         if self.headers.get("X-Watch-Token") != TOKEN:
-            self.send({"error": "Ladda om sidan och f�rs�k igen."}, 403)
+            self.send({"error": "Ladda om sidan och försök igen."}, 403)
             return
         try:
             length = int(self.headers.get("Content-Length", 0))
             if not 0 < length < 15_000:
-                raise ValueError("Ogiltigt formul�r.")
+                raise ValueError("Ogiltigt formulär.")
             payload = json.loads(self.rfile.read(length))
             action = self.path.removeprefix("/api/")
             if PUBLIC_ORIGIN and self.headers.get("Origin") != PUBLIC_ORIGIN:
-                self.send({"error": "Anv�nd adressen i inbjudningsl�nken."}, 403)
+                self.send({"error": "Använd adressen i inbjudningslänken."}, 403)
                 return
             if action == "unlock" and PUBLIC_ORIGIN:
                 key = payload.get("key")
                 if not isinstance(key, str) or not secrets.compare_digest(key.encode(), INVITE_KEY.encode()):
-                    self.send({"error": "L�nken �r ogiltig. �ppna hela inbjudningsl�nken igen."}, 401)
+                    self.send({"error": "Länken är ogiltig. Öppna hela inbjudningslänken igen."}, 401)
                     return
                 self.send({"unlocked": True}, cookie=f"__Host-bevakning={SESSION}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=1209600")
             elif not self.authorized():
-                self.send({"error": "�ppna f�rst inbjudningsl�nken."}, 401)
+                self.send({"error": "Öppna först inbjudningslänken."}, 401)
             elif action == "demo":
                 self.send({"history": demo(payload)})
             elif action == "connections" and not PUBLIC_ORIGIN:
@@ -729,7 +729,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not destination:
                     raise ValueError("Fyll i mottagarens e-postadress.")
                 send_mail(read_settings(), destination,
-                          "Annonsbevakaren � testmejl", "Det h�r �r ett test av annonsbevakningen.")
+                          "Annonsbevakaren · testmejl", "Det här är ett test av annonsbevakningen.")
                 self.send({"message": "Testmejlet accepterades av e-postservern."})
             elif action in {"save", "start", "stop"}:
                 self.server.watcher.configure(action, payload)
@@ -738,9 +738,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.watcher.edit_rules(action, payload.get("term"), payload.get("original"))
                 self.send(self.server.watcher.snapshot())
             else:
-                self.send({"error": "Ok�nd �tg�rd."}, 404)
+                self.send({"error": "Okänd åtgärd."}, 404)
         except (ValueError, TypeError, AttributeError) as error:
-            message = str(error) if type(error) is ValueError else "Kontrollera formul�r och inst�llningar."
+            message = str(error) if type(error) is ValueError else "Kontrollera formulär och inställningar."
             self.send({"error": message}, 400)
         except Exception as error:
             self.send({"error": describe_error(error)}, 502)
@@ -753,11 +753,11 @@ def main():
     if PUBLIC_ORIGIN:
         origin = urlsplit(PUBLIC_ORIGIN)
         if origin.scheme != "https" or not origin.hostname or origin.path or origin.query or origin.fragment or origin.username:
-            raise SystemExit("WATCH_ORIGIN m�ste vara den publika HTTPS-adressen utan s�kv�g.")
+            raise SystemExit("WATCH_ORIGIN måste vara den publika HTTPS-adressen utan sökväg.")
         if not re.fullmatch(r"[A-Za-z0-9_-]{40,}", INVITE_KEY) or not (DATABASE_URL or DATA):
-            raise SystemExit("Ange WATCH_LINK_KEY samt DATABASE_URL eller en best�ndig WATCH_DATA_DIR.")
+            raise SystemExit("Ange WATCH_LINK_KEY samt DATABASE_URL eller en beständig WATCH_DATA_DIR.")
         if RECIPIENT and not EMAIL.fullmatch(RECIPIENT):
-            raise SystemExit("WATCH_RECIPIENT m�ste vara en e-postadress.")
+            raise SystemExit("WATCH_RECIPIENT måste vara en e-postadress.")
         if DATA:
             DATA.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(filename=None if PUBLIC_ORIGIN else ROOT / "bevakare.log", encoding="utf-8", level=logging.WARNING)
@@ -770,16 +770,16 @@ def main():
         try:
             with urlopen(f"{ADDRESS}/api/state", timeout=1) as response:
                 if "sources" not in json.load(response):
-                    raise RuntimeError("Porten anv�nds av ett annat program.")
+                    raise RuntimeError("Porten används av ett annat program.")
         except Exception:
-            raise SystemExit(f"Kunde inte �ppna {ADDRESS}. Kontrollera att port {PORT} �r ledig.")
+            raise SystemExit(f"Kunde inte öppna {ADDRESS}. Kontrollera att port {PORT} är ledig.")
         webbrowser.open(ADDRESS)
         return
     with server:
         server.watcher = Watcher()
         threading.Thread(target=server.watcher.loop, daemon=True).start()
         if PUBLIC_ORIGIN:
-            print(f"Annonsbevakaren k�r p� {PUBLIC_ORIGIN}", flush=True)
+            print(f"Annonsbevakaren kör på {PUBLIC_ORIGIN}", flush=True)
         if not PUBLIC_ORIGIN:
             webbrowser.open(ADDRESS)
         try:
