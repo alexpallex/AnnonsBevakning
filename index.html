@@ -72,6 +72,7 @@ const summary = document.querySelector('#summary');
 const feedback = document.querySelector('#feedback');
 const openButton = document.querySelector('#open');
 let saved = [];
+let pending = [];
 try {
   const data = JSON.parse(localStorage.getItem(storageKey) || '{}');
   if (Array.isArray(data.terms)) saved = data.terms.filter(term => typeof term === 'string');
@@ -123,6 +124,7 @@ function render() {
     remove.addEventListener('click', () => {
       saved = saved.filter(value => key(value) !== key(term));
       input.value = draftTerms().filter(value => key(value) !== key(term)).join('\n');
+      pending = [];
       feedback.textContent = '';
       render();
       input.focus();
@@ -146,6 +148,7 @@ function render() {
     ? 'Kryssa i minst en sajt under Sök här.'
     : count === 1 ? '1 sökning klar att öppna.' : count + ' sökningar klara att öppna.';
   openButton.disabled = !count;
+  openButton.textContent = pending.length ? 'Öppna återstående (' + pending.length + ')' : 'Öppna valda sökningar';
   remember();
 }
 
@@ -155,16 +158,18 @@ function addDraft() {
   render();
 }
 
-input.addEventListener('input', () => { feedback.textContent = ''; render(); });
+input.addEventListener('input', () => { pending = []; feedback.textContent = ''; render(); });
 input.addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
+    pending = [];
+    feedback.textContent = '';
     addDraft();
   }
 });
-for (const box of boxes) box.addEventListener('change', () => { feedback.textContent = ''; render(); });
+for (const box of boxes) box.addEventListener('change', () => { pending = []; feedback.textContent = ''; render(); });
 openButton.addEventListener('click', () => {
-  const urls = terms().flatMap(term => sourceKeys().map(source => urlFor(source,term)));
+  const urls = pending.length ? pending : terms().flatMap(term => sourceKeys().map(source => urlFor(source,term)));
   let opened = 0;
   for (const url of urls) {
     const tab = window.open('about:blank','_blank');
@@ -173,10 +178,10 @@ openButton.addEventListener('click', () => {
     tab.location.replace(url);
     opened++;
   }
+  pending = urls.slice(opened);
   addDraft();
-  feedback.textContent = opened === urls.length ? 'Valda sökningar öppnades i nya flikar.'
-    : 'Webbläsaren öppnade ' + opened + ' av ' + urls.length +
-      ' flikar. Tillåt popupfönster för den här sidan eller öppna återstående länkar i listan.';
+  feedback.textContent = pending.length === 0 ? 'Alla sökningar har öppnats.'
+    : pending.length + ' återstår. Använd samma knapp för att fortsätta, eller öppna länkarna i listan.';
 });
 render();
 </script>
